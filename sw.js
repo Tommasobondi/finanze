@@ -35,7 +35,8 @@ self.addEventListener("fetch", (e) => {
       if (pronta) return pronta;
     }
     try {
-      const risposta = await fetch(e.request);
+      // "no-cache": il programma si ricontrolla ogni volta, così gli aggiornamenti arrivano subito
+      const risposta = await fetch(e.request, nostro ? { cache: "no-cache" } : {});
       if (risposta.ok) copia.put(e.request, risposta.clone());
       return risposta;
     } catch (errore) {
