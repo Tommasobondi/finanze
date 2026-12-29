@@ -45,7 +45,7 @@ export function categoriaDaRegole(descrizione, regole) {
 // il piano salvato, con lo stipendio letto, la somma degli abbonamenti e la quota risparmio
 export function pianoCompleto(salvato, stipendioLettoCent, abbonamenti) {
   const piano = { Affitto: 0, Casa: 0, Macchina: 0, Quota: 25, Stipendio: stipendioLettoCent, ...salvato };
-  piano.Abbonamenti = somma(abbonamenti.map((a) => piano[a.nome] ?? 0));
+  piano.Abbonamenti = somma(abbonamenti.filter((a) => !a.annuale).map((a) => piano[a.nome] ?? 0));   // solo quelli di ogni mese
   piano[RISPARMIO] = Math.round((piano.Stipendio * piano.Quota) / 100);
   return piano;
 }
@@ -99,7 +99,7 @@ export function mediaMesiPrima(movimenti, mese, quanti = 3) {
 
 // quanto spostare su Revolut: tutto il piano, tranne gli abbonamenti che escono da BPER
 export function divisioneConti(piano, abbonamenti) {
-  const daBper = somma(abbonamenti.filter((a) => a.conto === "BPER").map((a) => piano[a.nome] ?? 0));
+  const daBper = somma(abbonamenti.filter((a) => a.conto === "BPER" && !a.annuale).map((a) => piano[a.nome] ?? 0));
   const assegnato = somma(VOCI.map((v) => piano[v] ?? 0));
   const suRevolut = assegnato - daBper;
   return { suRevolut, suBper: (piano.Stipendio ?? 0) - suRevolut, nonAssegnato: (piano.Stipendio ?? 0) - assegnato };
@@ -107,10 +107,14 @@ export function divisioneConti(piano, abbonamenti) {
 
 // lo stipendio diviso in fette: quello che è impegnato o già speso, e quello che resta libero.
 // Per le spese fisse e il risparmio vale il piano, o quello uscito davvero se è di più.
-export function fetteSpendibile(piano, movimenti, mese) {
+export function fetteSpendibile(piano, movimenti, mese, abbonamenti = []) {
   const [perVoce, perCategoria] = spesoDelMese(movimenti, mese);
+  // quelli annuali escono in un mese solo: si aggiungono sopra quelli di ogni mese
+  const delMese = movimenti.filter((m) => m.data.startsWith(mese));
+  const annuali = somma(abbonamenti.filter((a) => a.annuale).flatMap((a) => pagamenti(a, delMese)).map((m) => m.centesimi));
+  const fissa = (v) => v === "Abbonamenti" ? Math.max(piano[v] ?? 0, perVoce[v] - annuali) + annuali : Math.max(piano[v] ?? 0, perVoce[v]);
   const fette = [
-    ...VOCI_FISSE.map((v) => [v, Math.max(piano[v] ?? 0, perVoce[v])]),
+    ...VOCI_FISSE.map((v) => [v, fissa(v)]),
     ["Mediche", perVoce.Mediche], ["Altro", perVoce.Altro],
     ["Da classificare", perCategoria["Da classificare"]], [ANNUALE, perCategoria[ANNUALE]],
     [RISPARMIO, Math.max(piano[RISPARMIO], perVoce[RISPARMIO])],
@@ -120,22 +124,27 @@ export function fetteSpendibile(piano, movimenti, mese) {
 }
 
 // quanto puoi ancora spendere nel mese, in tutto e al giorno
-export function disponibile(piano, movimenti, mese, oggi) {
-  const usato = somma(fetteSpendibile(piano, movimenti, mese).filter(([n]) => n !== "Libero").map((f) => f[1]));
+export function disponibile(piano, movimenti, mese, oggi, abbonamenti) {
+  const usato = somma(fetteSpendibile(piano, movimenti, mese, abbonamenti).filter(([n]) => n !== "Libero").map((f) => f[1]));
   const resta = (piano.Stipendio ?? 0) - usato;
   let giorni = giorniDelMese(mese);
   if (mese === oggi.slice(0, 7)) giorni -= Number(oggi.slice(8, 10)) - 1;   // i giorni che restano
   return [resta, Math.max(Math.round(resta / giorni), 0)];
 }
 
-// affitto e abbonamenti: [nome, importo del piano, data del pagamento o null]
+// le righe dell'estratto che sono il pagamento di un abbonamento
+const pagamenti = (a, righe) => righe.filter((m) => m.categoria === "Abbonamenti" &&
+  a.parole.some((p) => m.descrizione.toLowerCase().includes(p.toLowerCase())));
+
+// affitto e abbonamenti: [nome, importo del piano, data del pagamento o null, si paga una volta l'anno]
 export function scadenze(piano, movimenti, mese, abbonamenti) {
-  const uscite = movimenti.filter((m) => m.data.startsWith(mese) && m.centesimi > 0);
+  const uscite = movimenti.filter((m) => m.centesimi > 0);
+  const nelMese = uscite.filter((m) => m.data.startsWith(mese));
+  const nellAnno = uscite.filter((m) => m.data.startsWith(mese.slice(0, 4)) && m.data.slice(0, 7) <= mese);
   const ultima = (righe) => righe.map((m) => m.data).sort().at(-1) ?? null;
   return [
-    ["Affitto", piano.Affitto ?? 0, ultima(uscite.filter((m) => m.categoria === "Affitto"))],
-    ...abbonamenti.map((a) => [a.nome, piano[a.nome] ?? 0, ultima(uscite.filter((m) =>
-      m.categoria === "Abbonamenti" && a.parole.some((p) => m.descrizione.toLowerCase().includes(p.toLowerCase()))))]),
+    ["Affitto", piano.Affitto ?? 0, ultima(nelMese.filter((m) => m.categoria === "Affitto"))],
+    ...abbonamenti.map((a) => [a.nome, piano[a.nome] ?? 0, ultima(pagamenti(a, a.annuale ? nellAnno : nelMese)), a.annuale]),
   ];
 }
 

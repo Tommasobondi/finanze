@@ -98,11 +98,11 @@ const moduloSpesa = (q) => `<form data-modulo="spesa" class="campi">
   <button>Salva</button></form>`;
 
 function meseInCorso(q) {
-  const [resta, alGiorno] = C.disponibile(q.piano, q.movimenti, q.attuale, q.oggi);
-  const fette = C.fetteSpendibile(q.piano, q.movimenti, q.attuale);
+  const [resta, alGiorno] = C.disponibile(q.piano, q.movimenti, q.attuale, q.oggi, q.abbonamenti);
+  const fette = C.fetteSpendibile(q.piano, q.movimenti, q.attuale, q.abbonamenti);
   if (!fette.some(([n, c]) => n === ui.fetta && c > 0)) ui.fetta = null;
-  const fisse = C.scadenze(q.piano, q.movimenti, q.attuale, q.abbonamenti).map(([nome, importo, pagata]) =>
-    `<p>${h(nome)}: ${euro(importo)} · ${pagata ? "✅ pagata il " + dataIt(pagata) : "⏳ da pagare"}</p>`).join("");
+  const fisse = C.scadenze(q.piano, q.movimenti, q.attuale, q.abbonamenti).map(([nome, importo, pagata, annuale]) =>
+    `<p>${h(nome)}: ${euro(importo)}${annuale ? " all'anno" : ""} · ${pagata ? "✅ pagata il " + dataIt(pagata) : annuale ? "non ancora quest'anno" : "⏳ da pagare"}</p>`).join("");
   return numero(`Puoi ancora spendere a ${nomeMese(q.attuale)}`, resta, resta < 0 ? "⚠️ le spese superano lo stipendio" : `${euro(alGiorno)} al giorno`) +
     riquadro("spesa", "+ Aggiungi spesa", moduloSpesa(q)) +
     carta("Dove va lo stipendio", grafico(fette, true) + `<div id="dettaglio">${ui.fetta ? dettaglio(q, ui.fetta) : ""}</div>`) +
@@ -195,8 +195,9 @@ function impostazioni(q) {
 
   const campi = ["Stipendio", "Affitto", "Casa", "Macchina", ...q.abbonamenti.map((a) => a.nome), "Mediche", "Altro"];
   const conti = C.divisioneConti(q.piano, q.abbonamenti);
+  const annuali = new Set(q.abbonamenti.filter((a) => a.annuale).map((a) => a.nome));
   const piano = (q.meseLetto ? `<p class="nota">Ultimo stipendio letto su BPER: ${euro(q.letto)} (${nomeMese(q.meseLetto)}).</p>` : "") +
-    `<form data-modulo="piano" class="campi">${campi.map((v) => `<label>${h(v)} (€)<input name="${h(v)}" inputmode="decimal" value="${(q.piano[v] ?? 0) / 100}"></label>`).join("")}
+    `<form data-modulo="piano" class="campi">${campi.map((v) => `<label>${h(v)} (€${annuali.has(v) ? " all'anno" : ""})<input name="${h(v)}" inputmode="decimal" value="${(q.piano[v] ?? 0) / 100}"></label>`).join("")}
       <label>Risparmio (% dello stipendio)<input type="number" min="0" max="100" name="Quota" value="${q.piano.Quota}"></label><button>Salva il piano</button></form>
     <p>Da spostare su Revolut: <b>${euro(conti.suRevolut)}</b></p>${conti.nonAssegnato < 0 ? `<p class="allarme">Il piano supera lo stipendio di ${euro(-conti.nonAssegnato)}</p>` : ""}`;
 
@@ -211,10 +212,10 @@ function impostazioni(q) {
     riquadro("tutte-regole", `Tutte le regole (${dati.regole.length})`, tabella(["Parola", "Categoria", ""], dati.regole.map((r) =>
       [h(r.parola), h(r.categoria), `<button class="leggero" data-azione="elimina" data-raccolta="regole" data-id="${h(r.id)}">${ui.conferma === r.id ? "Confermi?" : "Elimina"}</button>`])));
 
-  const abbonamenti = q.abbonamenti.map((a) => `<div class="movimento"><div><b>${h(a.nome)}</b><span class="nota">riconosciuto da: ${h(a.parole.join(", "))} · esce da ${h(a.conto)}</span></div>
+  const abbonamenti = q.abbonamenti.map((a) => `<div class="movimento"><div><b>${h(a.nome)}</b><span class="nota">riconosciuto da: ${h(a.parole.join(", "))} · esce da ${h(a.conto)}${a.annuale ? " · una volta l'anno" : ""}</span></div>
       <button class="leggero" data-azione="via-abbonamento" data-nome="${h(a.nome)}">${ui.conferma === "a:" + a.nome ? "Confermi?" : "Elimina"}</button></div>`).join("") +
     `<form data-modulo="abbonamento" class="campi"><label>Nome<input name="nome" required></label><label>Parole nell'estratto, separate da virgole<input name="parole"></label>
-      <label>Esce da<select name="conto">${scelte(["Revolut", "BPER"])}</select></label><button>Aggiungi abbonamento</button></form>`;
+      <label>Esce da<select name="conto">${scelte(["Revolut", "BPER"])}</select></label><label>Si paga<select name="cadenza">${scelte(["ogni mese", "ogni anno"])}</select></label><button>Aggiungi abbonamento</button></form>`;
 
   const nomi = `<form data-modulo="altro" class="campi"><label>Il tuo nome come compare negli estratti (uno per riga), per riconoscere i giroconti
     <textarea name="nomi" rows="3">${h((dati.impostazioni.mieiNomi ?? []).join("\n"))}</textarea></label>
@@ -325,7 +326,10 @@ const moduli = {
   spesa(v) {
     const importo = centesimi(v.importo);
     if (!importo) throw new Error("Scrivi un importo.");
-    const categoria = v.categoria === "Automatica" ? C.categoriaDaRegole(v.descrizione, dati.regole) : v.categoria;
+    // scritta a mano contano anche i nomi degli abbonamenti e "affitto": se no quell'importo si conta due volte
+    const nomi = (dati.impostazioni.abbonamenti ?? []).flatMap((a) => a.parole.map((parola) => ({ parola, categoria: "Abbonamenti" })));
+    const regole = [{ parola: "affitto", categoria: "Affitto" }, ...nomi, ...dati.regole];
+    const categoria = v.categoria === "Automatica" ? C.categoriaDaRegole(v.descrizione, regole) : v.categoria;
     salva("movimenti", idNuovo(), { data: v.data, centesimi: importo, descrizione: v.descrizione, conto: v.conto, categoria, origine: "manuale" });
     ui.mese = v.data.slice(0, 7);
     ui.aperti.delete("spesa");
@@ -351,7 +355,7 @@ const moduli = {
     const nome = v.nome.trim();
     const parole = v.parole.split(",").map((p) => p.trim()).filter(Boolean);
     const altri = (dati.impostazioni.abbonamenti ?? []).filter((a) => a.nome !== nome);
-    salva("stato", "impostazioni", { ...dati.impostazioni, abbonamenti: [...altri, { nome, parole: parole.length ? parole : [nome], conto: v.conto }] });
+    salva("stato", "impostazioni", { ...dati.impostazioni, abbonamenti: [...altri, { nome, parole: parole.length ? parole : [nome], conto: v.conto, annuale: v.cadenza === "ogni anno" }] });
   },
   altro(v) {
     const impostazioni = { ...dati.impostazioni, mieiNomi: v.nomi.split("\n").map((n) => n.trim()).filter(Boolean) };
