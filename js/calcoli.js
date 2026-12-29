@@ -4,7 +4,6 @@
 
 export const RISPARMIO = "Risparmio e investimenti";
 export const VOCI = ["Affitto", "Casa", "Macchina", "Abbonamenti", "Mediche", "Altro", RISPARMIO];
-export const VOCI_VARIABILI = ["Casa", "Altro"];        // solo per queste si fa la proporzione
 export const ANNUALE = "Spese extra";                    // si contano sull'anno, non nel mese
 export const VOCI_FISSE = ["Affitto", "Casa", "Macchina", "Abbonamenti"];
 export const CONTI = ["BPER", "Prepagata BPER", "Revolut", "Contanti"];
@@ -98,38 +97,6 @@ export function mediaMesiPrima(movimenti, mese, quanti = 3) {
   return [Object.fromEntries(Object.entries(somme).map(([v, s]) => [v, Math.round(s / mesi.length)])), mesi];
 }
 
-// quanto spenderai in una voce a fine mese: è una stima semplice
-export function previsione(voce, previsto, speso, mese, oggi) {
-  const meseDiOggi = oggi.slice(0, 7);
-  if (mese < meseDiOggi) return speso;                  // mese finito: lo speso vero
-  if (mese > meseDiOggi) return previsto;               // mese non iniziato: il piano
-  if (!VOCI_VARIABILI.includes(voce)) return Math.max(previsto, speso);
-  const ritmo = Math.round((speso * giorniDelMese(mese)) / Number(oggi.slice(8, 10)));
-  return voce === "Casa" ? Math.max(previsto, ritmo) : ritmo;
-}
-
-export function resoconto(piano, movimenti, mese, oggi) {
-  const [perVoce, perCategoria] = spesoDelMese(movimenti, mese);
-  const righe = VOCI.map((voce) => {
-    const previsto = piano[voce] ?? 0, speso = perVoce[voce];
-    return { voce, previsto, speso, resta: previsto - speso,
-             previsione: previsione(voce, previsto, speso, mese, oggi) };
-  });
-  return [righe, perCategoria];
-}
-
-// le fette della torta del mese: [[nome, centesimi]]
-export function fetteMese(piano, movimenti, mese, oggi) {
-  const [righe, perCategoria] = resoconto(piano, movimenti, mese, oggi);
-  const fette = righe.map((r) => [r.voce, Math.max(r.previsione, 0)]);
-  fette.push(["Da classificare", Math.max(perCategoria["Da classificare"], 0)]);
-  if (mese >= oggi.slice(0, 7)) {
-    const libero = (piano.Stipendio ?? 0) - somma(fette.map((f) => f[1])) - Math.max(perCategoria[ANNUALE], 0);
-    fette.push(["Libero", Math.max(libero, 0)]);
-  }
-  return fette;
-}
-
 // quanto spostare su Revolut: tutto il piano, tranne gli abbonamenti che escono da BPER
 export function divisioneConti(piano, abbonamenti) {
   const daBper = somma(abbonamenti.filter((a) => a.conto === "BPER").map((a) => piano[a.nome] ?? 0));
@@ -138,13 +105,24 @@ export function divisioneConti(piano, abbonamenti) {
   return { suRevolut, suBper: (piano.Stipendio ?? 0) - suRevolut, nonAssegnato: (piano.Stipendio ?? 0) - assegnato };
 }
 
-// stipendio - spese fisse - risparmio - quello che hai già speso per il resto
-export function disponibile(piano, movimenti, mese, oggi) {
+// lo stipendio diviso in fette: quello che è impegnato o già speso, e quello che resta libero.
+// Per le spese fisse e il risparmio vale il piano, o quello uscito davvero se è di più.
+export function fetteSpendibile(piano, movimenti, mese) {
   const [perVoce, perCategoria] = spesoDelMese(movimenti, mese);
-  const fisse = somma(VOCI_FISSE.map((v) => Math.max(piano[v] ?? 0, perVoce[v])));
-  const daParte = Math.max(piano[RISPARMIO], perVoce[RISPARMIO]);
-  const speso = perVoce.Mediche + perVoce.Altro + perCategoria["Da classificare"] + perCategoria[ANNUALE];
-  const resta = (piano.Stipendio ?? 0) - fisse - daParte - speso;
+  const fette = [
+    ...VOCI_FISSE.map((v) => [v, Math.max(piano[v] ?? 0, perVoce[v])]),
+    ["Mediche", perVoce.Mediche], ["Altro", perVoce.Altro],
+    ["Da classificare", perCategoria["Da classificare"]], [ANNUALE, perCategoria[ANNUALE]],
+    [RISPARMIO, Math.max(piano[RISPARMIO], perVoce[RISPARMIO])],
+  ];
+  const resta = (piano.Stipendio ?? 0) - somma(fette.map((f) => f[1]));
+  return [...fette.map(([n, c]) => [n, Math.max(c, 0)]), ["Libero", Math.max(resta, 0)]];
+}
+
+// quanto puoi ancora spendere nel mese, in tutto e al giorno
+export function disponibile(piano, movimenti, mese, oggi) {
+  const usato = somma(fetteSpendibile(piano, movimenti, mese).filter(([n]) => n !== "Libero").map((f) => f[1]));
+  const resta = (piano.Stipendio ?? 0) - usato;
   let giorni = giorniDelMese(mese);
   if (mese === oggi.slice(0, 7)) giorni -= Number(oggi.slice(8, 10)) - 1;   // i giorni che restano
   return [resta, Math.max(Math.round(resta / giorni), 0)];
@@ -168,8 +146,7 @@ export function extraAnno(movimenti, anno) {
 
 // speso per voce negli ultimi mesi completi: [mesi, {voce: [valori]}]
 export function andamento(movimenti, quanti = 6) {
-  const fine = ultimoMeseCompleto(movimenti);
-  const mesi = mesiOrdinati(movimenti).filter((x) => !fine || x <= fine).slice(-quanti);
+  const mesi = mesiOrdinati(movimenti).slice(-quanti);
   const voci = [...VOCI.filter((v) => v !== RISPARMIO), "Da classificare"];
   const serie = Object.fromEntries(voci.map((v) => [v, []]));
   for (const mese of mesi) {
@@ -177,19 +154,6 @@ export function andamento(movimenti, quanti = 6) {
     for (const v of voci) serie[v].push(Math.max(v in perVoce ? perVoce[v] : perCategoria[v], 0));
   }
   return [mesi, serie];
-}
-
-export function doveSpendi(movimenti, mesi, quanti = 10) {
-  const somme = new Map();
-  for (const m of movimenti) {
-    const voce = CATEGORIE[m.categoria];
-    const eSpesa = (voce && voce !== RISPARMIO) || m.categoria === "Da classificare";
-    if (!eSpesa || m.centesimi <= 0 || !mesi.includes(m.data.slice(0, 7))) continue;
-    const nome = m.descrizione.split(" | ")[0];
-    const [totale, volte] = somme.get(nome) ?? [0, 0];
-    somme.set(nome, [totale + m.centesimi, volte + 1]);
-  }
-  return [...somme].map(([nome, [t, v]]) => [nome, t, v]).sort((a, b) => b[1] - a[1]).slice(0, quanti);
 }
 
 export function descrizioniFrequenti(movimenti, quante = 15) {
@@ -206,16 +170,6 @@ export function descrizioniFrequenti(movimenti, quante = 15) {
 export function fondoEmergenza(spesaMedia, volte, gia, alMese) {
   const obiettivo = spesaMedia * volte, manca = Math.max(obiettivo - gia, 0);
   return [obiettivo, manca, alMese > 0 ? Math.ceil(manca / alMese) : null];
-}
-
-// la regola 50-30-20; quali voci sono necessità e quali desideri è una scelta di questa app
-export function regola503020(medie, stipendio) {
-  const gruppi = [["Necessità", [...VOCI_FISSE, "Mediche"], 50], ["Desideri", ["Altro"], 30],
-                  ["Senza categoria", ["Da classificare"], null]];
-  const righe = gruppi.map(([gruppo, voci, consob]) => ({ gruppo, consob, centesimi: somma(voci.map((v) => medie[v] ?? 0)) }));
-  righe.push({ gruppo: "Quello che resta", consob: 20, centesimi: stipendio - somma(righe.map((r) => r.centesimi)) });
-  for (const r of righe) r.percento = stipendio ? Math.round((100 * r.centesimi) / stipendio) : 0;
-  return righe;
 }
 
 // il saldo che vale per ogni posto; un valore "versato" conta meno di qualsiasi saldo vero

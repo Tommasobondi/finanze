@@ -3,7 +3,7 @@
 export const COLORE = {
   "Affitto": "#257de0", "Casa": "#f47230", "Macchina": "#00b894", "Abbonamenti": "#f2a600",
   "Mediche": "#ee7fac", "Altro": "#008a17", "Risparmio e investimenti": "#6a4ce2",
-  "Da classificare": "#9c9c9c", "Libero": "#d9d9d9",
+  "Da classificare": "#9c9c9c", "Spese extra": "#8d6e63", "Libero": "#d9d9d9",
   "Revolut": "#257de0", "BPER": "#f47230", "Risparmi": "#00b894", "Investimenti": "#f2a600",
   "Cripto": "#ee7fac", "Contanti": "#008a17", "Prepagata BPER": "#6a4ce2",
 };

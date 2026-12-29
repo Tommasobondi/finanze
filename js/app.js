@@ -9,13 +9,11 @@ import { config } from "./config.js";
 
 const NOMI_MESI = ["Gennaio", "Febbraio", "Marzo", "Aprile", "Maggio", "Giugno", "Luglio", "Agosto", "Settembre", "Ottobre", "Novembre", "Dicembre"];
 const CONSOB = "https://www.consob.it/web/investor-education/la-pianificazione-finanziaria";
-const FETTE_RISPARMIO = [C.RISPARMIO, "Risparmi", "Investimenti", "Cripto"];
 const radice = document.getElementById("app");
 const euro = C.formatoEuro;
 
 let archivio, dati = null, stato = {}, utente;
-const ui = { scheda: "home", mese: null, fetta: null, sotto: "movimenti", anno: null, rapporto: null,
-             conferma: null, volte: 6, aperti: new Set(), avviso: "",
+const ui = { scheda: "mese", mese: null, fetta: null, rapporto: null, conferma: null, aperti: new Set(), avviso: "",
              scenario: { alMese: null, anni: 10, male: -5, medio: 0, bene: 5, costo: 0.2 } };
 
 // --- piccoli aiuti ------------------------------------------------------------
@@ -30,16 +28,10 @@ const piuMesi = (m, n) => { const d = new Date(Number(m.slice(0, 4)), Number(m.s
 const centesimi = (testo) => { const n = Number(String(testo).trim().replace(",", ".")); return String(testo).trim() && Number.isFinite(n) ? Math.round(n * 100) : null; };
 const scelte = (voci, scelta) => voci.map((v) => `<option ${v === scelta ? "selected" : ""}>${h(v)}</option>`).join("");
 const carta = (titolo, dentro) => `<section class="carta">${titolo ? `<h2>${titolo}</h2>` : ""}${dentro}</section>`;
-const misura = (nome, valore) => `<div class="carta misura"><span>${nome}</span><strong>${valore}</strong></div>`;
+const maiuscola = (testo) => testo.replace(/^./, (c) => c.toUpperCase());
 const riquadro = (id, titolo, dentro) => `<details data-id="${id}" ${ui.aperti.has(id) ? "open" : ""}><summary>${titolo}</summary>${dentro}</details>`;
 const tabella = (testate, righe) => `<div class="scorri"><table><thead><tr>${testate.map((t) => `<th>${t}</th>`).join("")}</tr></thead>
   <tbody>${righe.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
-
-function tabellaMovimenti(righe) {
-  if (!righe.length) return `<p class="nota">Nessun movimento.</p>`;
-  return tabella(["Data", "Descrizione", "Importo", "Conto"], [...righe].sort((a, b) => b.data.localeCompare(a.data))
-    .map((m) => [dataIt(m.data), h(m.descrizione.split(" | ")[0]), euro(m.centesimi), h(m.conto)]));
-}
 
 // --- quello che si ricava dai dati --------------------------------------------
 function quadro() {
@@ -47,236 +39,201 @@ function quadro() {
   const abbonamenti = dati.impostazioni.abbonamenti ?? [];
   const inizio = dati.impostazioni.inizio ?? oggi.slice(0, 7);
   const attuale = oggi.slice(0, 7) > inizio ? oggi.slice(0, 7) : inizio;
-  const mesi = new Set(dati.movimenti.map((m) => m.data.slice(0, 7)));
-  for (let m = inizio; m <= piuMesi(attuale, 2); m = piuMesi(m, 1)) mesi.add(m);
-  const mese = ui.mese ?? attuale;                 // finché non scegli, il mese in corso
+  // si parte da zero: quello che viene prima del primo mese resta salvato, ma non si conta
+  const movimenti = dati.movimenti.filter((m) => m.data.slice(0, 7) >= inizio);
+  const mesi = [...new Set(movimenti.map((m) => m.data.slice(0, 7)))].sort();
   const [letto, meseLetto] = C.stipendioLetto(dati.movimenti);
   const piano = C.pianoCompleto(dati.piano, letto, abbonamenti);
   const saldi = C.saldiPiuRecenti(dati.saldi);
   const riepilogo = C.riepilogoInvestimenti(dati.acquisti, dati.valori);
-  return { oggi, abbonamenti, mesi: [...mesi].sort(), mese, letto, meseLetto, piano, saldi, riepilogo,
-           movimenti: dati.movimenti, aperto: mese >= oggi.slice(0, 7) };
+  const soldi = C.fettePatrimonio(saldi, riepilogo.reduce((s, r) => s + (r.valore ?? 0), 0));
+  return { oggi, abbonamenti, inizio, attuale, mesi, letto, meseLetto, piano, saldi, riepilogo, soldi, movimenti };
 }
 
-// --- Home ---------------------------------------------------------------------
-function legenda(fette) {
-  return `<div class="legenda">${fette.filter(([, c]) => c > 0).map(([n, c]) =>
-    `<button data-azione="fetta" data-nome="${n}"><i style="background:${COLORE[n]}"></i>${n}<b>${euro(c)}</b></button>`).join("")}</div>`;
+const INVESTITI = ["Investimenti", "Cripto"];
+const DA_PARTE = ["Risparmi", ...INVESTITI];          // gli investimenti sono una parte dei risparmi
+const quanto = (q, posti) => q.soldi.filter(([n]) => posti.includes(n)).reduce((s, [, c]) => s + c, 0);
+
+// il numero grande in cima alla scheda
+const numero = (sopra, cifra, sotto) => `<section class="carta numero"><span>${sopra}</span><strong>${euro(cifra)}</strong><span>${sotto}</span></section>`;
+
+function barra(testo, fatto, obiettivo, colore) {
+  const quota = obiettivo > 0 ? Math.min(Math.max(fatto / obiettivo, 0), 1) * 100 : 0;
+  return `<div class="barra"><span>${testo}: <b>${euro(fatto)}</b> di ${euro(obiettivo)}</span><div><i style="width:${quota}%;background:${colore}"></i></div></div>`;
 }
 
-function cartaTorta(titolo, fette, fuori = []) {
-  const totale = fette.filter(([n]) => !fuori.includes(n)).reduce((s, [, c]) => s + c, 0);
-  const dentro = fette.some(([, c]) => c > 0) ? torta(fette, euro) + legenda(fette) : `<p class="nota">Niente da mostrare.</p>`;
-  return `<section class="carta"><span class="nota">${titolo}</span><strong class="grande">${euro(totale)}</strong>${dentro}</section>`;
+// torta con la sua legenda; con "tocca" le voci aprono il dettaglio
+function grafico(fette, tocca) {
+  const voci = fette.filter(([, c]) => c > 0);
+  if (!voci.length) return `<p class="nota">Niente da mostrare.</p>`;
+  return torta(fette, euro) + `<div class="legenda">${voci.map(([n, c]) =>
+    `<button ${tocca ? `data-azione="fetta" data-nome="${n}"` : ""}><i style="background:${COLORE[n]}"></i>${n}<b>${euro(c)}</b></button>`).join("")}</div>`;
 }
 
-function pannelloRisparmi(q) {
-  const note = { estratto: "saldo dell'estratto", manuale: "valore scritto da te", versato: "solo versato meno ripreso, non il valore di oggi: scrivilo in Gestisci" };
-  const righe = ["Risparmi", "Investimenti", "Cripto"].filter((p) => q.saldi[p]).map((p) =>
-    `<p><b>${p}</b>: ${euro(q.saldi[p].centesimi)} al ${dataIt(q.saldi[p].data)} <span class="nota">(${note[q.saldi[p].fonte]})</span></p>`).join("");
-  const [perVoce] = C.spesoDelMese(q.movimenti, q.mese);
-  const ultimi = q.movimenti.filter((m) => m.categoria === "Risparmio" || m.categoria === "Investimenti").slice(-20);
-  return `${righe}<p>In ${nomeMese(q.mese)}: previsto ${euro(q.piano[C.RISPARMIO])} (${q.piano.Quota}% dello stipendio), messo da parte ${euro(perVoce[C.RISPARMIO])}.</p>
-    ${riquadro("spostamenti", "Gli ultimi spostamenti verso risparmi e investimenti", tabellaMovimenti(ultimi))}`;
+// una riga per movimento: toccandola si cambia categoria o si elimina
+function lista(righe) {
+  if (!righe.length) return `<p class="nota">Nessun movimento.</p>`;
+  return [...righe].sort((a, b) => b.data.localeCompare(a.data)).map((m) => `<details class="riga" data-id="m:${h(m.id)}" ${ui.aperti.has("m:" + m.id) ? "open" : ""}>
+    <summary><span>${h(m.descrizione.split(" | ")[0]) || "senza descrizione"}<small>${dataIt(m.data)} · ${h(m.categoria)}</small></span><b>${euro(m.centesimi)}</b></summary>
+    <p class="nota">Conto: ${h(m.conto)}</p>
+    <select data-azione="categoria" data-id="${h(m.id)}" aria-label="Categoria">${scelte(Object.keys(C.CATEGORIE), m.categoria)}</select>
+    <button class="leggero" data-azione="elimina" data-raccolta="movimenti" data-id="${h(m.id)}">${ui.conferma === m.id ? "Confermi?" : "Elimina"}</button></details>`).join("");
 }
 
+// --- Mese: quanto puoi ancora spendere ----------------------------------------
+function dettaglio(q, fetta) {
+  if (fetta === "Libero") return `<p class="nota">La parte dello stipendio che il piano non ha assegnato.</p>`;
+  if (fetta === C.RISPARMIO) return `<p class="nota">Il ${q.piano.Quota}% dello stipendio: lo segui in Risparmi.</p>`;
+  const previsto = q.piano[fetta] ? `<p class="nota">Nel piano: ${euro(q.piano[fetta])} al mese.</p>` : "";
+  return `<h2>${fetta}</h2>${previsto}` + lista(q.movimenti.filter((m) =>
+    m.data.startsWith(q.attuale) && (C.CATEGORIE[m.categoria] === fetta || m.categoria === fetta)));
+}
+
+const moduloSpesa = (q) => `<form data-modulo="spesa" class="campi">
+  <label>Importo (€)<input name="importo" inputmode="decimal" required></label>
+  <label>Cosa<input name="descrizione"></label>
+  ${riquadro("altre-scelte", "Data, conto, categoria", `<label>Data<input type="date" name="data" value="${q.oggi < q.inizio + "-01" ? q.inizio + "-01" : q.oggi}" min="${q.inizio}-01" required></label>
+    <label>Conto<select name="conto">${scelte(C.CONTI)}</select></label>
+    <label>Categoria<select name="categoria">${scelte(["Automatica", ...Object.keys(C.CATEGORIE)])}</select></label>`)}
+  <button>Salva</button></form>`;
+
+function meseInCorso(q) {
+  const [resta, alGiorno] = C.disponibile(q.piano, q.movimenti, q.attuale, q.oggi);
+  const fette = C.fetteSpendibile(q.piano, q.movimenti, q.attuale);
+  if (!fette.some(([n, c]) => n === ui.fetta && c > 0)) ui.fetta = null;
+  const fisse = C.scadenze(q.piano, q.movimenti, q.attuale, q.abbonamenti).map(([nome, importo, pagata]) =>
+    `<p>${h(nome)}: ${euro(importo)} · ${pagata ? "✅ pagata il " + dataIt(pagata) : "⏳ da pagare"}</p>`).join("");
+  return numero(`Puoi ancora spendere a ${nomeMese(q.attuale)}`, resta, resta < 0 ? "⚠️ le spese superano lo stipendio" : `${euro(alGiorno)} al giorno`) +
+    riquadro("spesa", "+ Aggiungi spesa", moduloSpesa(q)) +
+    carta("Dove va lo stipendio", grafico(fette, true) + `<div id="dettaglio">${ui.fetta ? dettaglio(q, ui.fetta) : ""}</div>`) +
+    riquadro("fisse", "Affitto e abbonamenti", fisse);
+}
+
+// --- Storico: i mesi passati ----------------------------------------------------
+function storico(q) {
+  const scelto = q.mesi.includes(ui.mese) ? ui.mese : q.mesi.filter((m) => m <= q.attuale).at(-1);
+  if (!scelto) return carta("", `<p class="nota">Lo storico parte da ${nomeMese(q.inizio)}: ancora niente da mostrare.</p>`);
+  const [mesi, serie] = C.andamento(q.movimenti);
+  const [perVoce, perCategoria] = C.spesoDelMese(q.movimenti, scelto);
+  const speso = Object.entries(perVoce).filter(([v]) => v !== C.RISPARMIO).reduce((s, [, c]) => s + c, 0) + perCategoria["Da classificare"];
+  const anno = scelto.slice(0, 4);
+  const [extra, righeExtra] = C.extraAnno(q.movimenti, anno);
+  return (mesi.length ? carta("Speso negli ultimi mesi", colonne(mesi.map(meseCorto), serie, euro)) : "") +
+    carta("", `<select data-azione="mese" aria-label="Mese">${[...q.mesi].reverse().map((m) =>
+        `<option value="${m}" ${m === scelto ? "selected" : ""}>${maiuscola(nomeMese(m))}</option>`).join("")}</select>
+      <p>Speso <b>${euro(speso)}</b> · entrate <b>${euro(0 - perCategoria.Entrate)}</b> · da parte <b>${euro(perVoce[C.RISPARMIO])}</b></p>` +
+      lista(q.movimenti.filter((m) => m.data.startsWith(scelto)))) +
+    riquadro("extra", `Spese extra ${anno}: ${euro(extra)}`, lista(righeExtra));
+}
+
+// --- Risparmi: a che punto sei rispetto agli obiettivi --------------------------
+function risparmi(q) {
+  const obiettivo = q.piano[C.RISPARMIO];
+  const messo = (m) => C.spesoDelMese(q.movimenti, m)[0][C.RISPARMIO];
+  const mesi = [];
+  for (let m = q.inizio; m <= q.attuale; m = piuMesi(m, 1)) mesi.push(m);
+  let obiettivi = barra(`A ${nomeMese(q.attuale)}`, messo(q.attuale), obiettivo, COLORE[C.RISPARMIO]) +
+    `<p class="nota">Il tuo obiettivo: il ${q.piano.Quota}% dello stipendio ogni mese.</p>`;
+  if (mesi.length > 1) obiettivi += barra(`Da ${nomeMese(q.inizio)}`, mesi.reduce((s, m) => s + messo(m), 0), obiettivo * mesi.length, COLORE[C.RISPARMIO]);
+  const [medie] = C.mediaMesiPrima(q.movimenti, q.attuale);
+  const spesaMedia = Object.entries(medie).filter(([v]) => v !== C.RISPARMIO).reduce((s, [, c]) => s + c, 0);
+  if (spesaMedia) obiettivi += barra("Fondo di emergenza", q.saldi.Risparmi?.centesimi ?? 0, C.fondoEmergenza(spesaMedia, 6, 0, 0)[0], COLORE.Risparmi) +
+    `<p class="nota">6 mesi di spese, il massimo indicato dalla <a href="${CONSOB}" target="_blank" rel="noopener">guida Consob</a>. La tua media: ${euro(spesaMedia)} al mese.</p>`;
+  else obiettivi += `<p class="nota">Il fondo di emergenza si calcola dopo il primo mese intero di spese.</p>`;
+  const note = { estratto: "", manuale: "", versato: " (solo il versato, non il valore di oggi)" };
+  const posti = DA_PARTE.filter((p) => q.saldi[p] || quanto(q, [p])).map((p) =>
+    `<p><b>${p}</b>: ${euro(quanto(q, [p]))}<span class="nota">${q.saldi[p] ? ` al ${dataIt(q.saldi[p].data)}${note[q.saldi[p].fonte] ?? ""}` : " dal registro"}</span></p>`).join("");
+  return numero("Da parte oggi", quanto(q, DA_PARTE), "risparmi e investimenti") +
+    carta("Obiettivi", obiettivi) +
+    carta("Dove sono", posti || `<p class="nota">Nessun saldo scritto: lo aggiungi con ⚙.</p>`) +
+    carta(`Tutti i tuoi soldi: ${euro(q.soldi.reduce((s, [, c]) => s + c, 0))}`, grafico(q.soldi, false));
+}
+
+// --- Investimenti: la parte dei risparmi che hai investito ----------------------
 function guidaRevolut() {
-  return `<p class="nota">Sono le possibilità, non un consiglio: cosa comprare e quanto lo decidi tu.</p>` +
+  return `<p class="nota">Sono le possibilità, non un consiglio: non sono un consulente abilitato, cosa comprare lo decidi tu.</p>` +
     PRODOTTI.map((p) => riquadro("revolut-" + p.nome, p.nome,
       `<p>${p.cosa}</p><p><b>Come si fa:</b> ${p.come}</p><p><b>Rischio:</b> ${p.rischio}</p><p><b>Costi:</b> ${p.costi}</p>`)).join("");
 }
 
-function dettaglio(q, fetta) {
-  if (FETTE_RISPARMIO.includes(fetta)) return carta("Dove sono i tuoi risparmi", pannelloRisparmi(q) + "<h2>Come investire con Revolut</h2>" + guidaRevolut());
-  if (C.POSTI.includes(fetta)) {
-    const s = q.saldi[fetta];
-    return carta(fetta, (s ? `<p>${euro(s.centesimi)} al ${dataIt(s.data)}</p>` : `<p class="nota">Saldo non ancora scritto: lo aggiungi in Gestisci.</p>`) +
-      tabellaMovimenti(q.movimenti.filter((m) => m.conto === fetta && m.data.startsWith(q.mese))));
-  }
-  if (fetta === "Libero") return carta("", "<p>È la parte dello stipendio che il piano non ha ancora assegnato.</p>");
-  let testa = "";
-  if (C.VOCI_FISSE.includes(fetta)) testa = `<p>Nel piano: ${euro(q.piano[fetta] ?? 0)} al mese.</p>`;
-  if (fetta === "Abbonamenti") testa += `<ul>${q.abbonamenti.map((a) => `<li>${h(a.nome)}: ${euro(q.piano[a.nome] ?? 0)}</li>`).join("")}</ul>`;
-  return carta(`${fetta} - ${nomeMese(q.mese)}`, testa + tabellaMovimenti(q.movimenti.filter((m) =>
-    m.data.startsWith(q.mese) && (C.CATEGORIE[m.categoria] === fetta || m.categoria === fetta))));
-}
-
-function barra(nome, speso, previsto) {
-  if (!previsto) return `<p>${nome}: ${euro(speso)} <span class="nota">(nessun limite: lo imposti in Gestisci)</span></p>`;
-  const quota = Math.min(Math.max(speso / previsto, 0), 1) * 100;
-  return `<div class="barra"><span>${nome}: ${euro(speso)} di ${euro(previsto)}${speso > previsto ? " ⚠️ superato" : ""}</span>
-    <div><i style="width:${quota}%;background:${speso > previsto ? "#d64545" : COLORE[nome]}"></i></div></div>`;
-}
-
-function home(q) {
-  const [perVoce, perCategoria] = C.spesoDelMese(q.movimenti, q.mese);
-  let testa;
-  if (q.aperto) {
-    const [resta, alGiorno] = C.disponibile(q.piano, q.movimenti, q.mese, q.oggi);
-    testa = `<div class="tre">${misura("Puoi ancora spendere", euro(resta))}${misura("Al giorno", euro(alGiorno))}${misura("Da mettere da parte", euro(q.piano[C.RISPARMIO]))}</div>
-      <p class="nota">Stipendio ${euro(q.piano.Stipendio)}, meno spese fisse, risparmio (${q.piano.Quota}%) e quello che hai già speso nel mese, extra comprese.</p>
-      ${resta < 0 ? `<p class="allarme">Le spese fisse, il risparmio e quanto speso superano lo stipendio.</p>` : ""}`;
-  } else {
-    const speso = Object.entries(perVoce).filter(([v]) => v !== C.RISPARMIO).reduce((s, [, c]) => s + c, 0);
-    testa = `<div class="tre">${misura("Speso", euro(speso + perCategoria["Da classificare"]))}${misura("Entrate", euro(-perCategoria.Entrate))}${misura("Messo da parte", euro(perVoce[C.RISPARMIO]))}</div>`;
-  }
-  const patrimonio = C.fettePatrimonio(q.saldi, q.riepilogo.reduce((s, r) => s + (r.valore ?? 0), 0));
-  const fette = C.fetteMese(q.piano, q.movimenti, q.mese, q.oggi);
-  const opzioni = [...new Set([...fette, ...patrimonio].filter(([, c]) => c > 0).map(([n]) => n).concat(C.RISPARMIO))];
-  if (!opzioni.includes(ui.fetta)) ui.fetta = null;
-  const scadenze = C.scadenze(q.piano, q.movimenti, q.mese, q.abbonamenti).map(([nome, importo, pagata]) =>
-    `<p>${h(nome)}: ${euro(importo)} · ${pagata ? "✅ pagata il " + dataIt(pagata) : q.aperto ? "⏳ da pagare" : "non trovata"}</p>`).join("");
-  const [righe, categorie] = C.resoconto(q.piano, q.movimenti, q.mese, q.oggi);
-  return `${testa}
-    <div class="due">${cartaTorta("Patrimonio totale", patrimonio)}
-      ${cartaTorta(`Spese di ${nomeMese(q.mese)}${q.aperto ? " (piano e previsione)" : ""}`, fette, ["Libero", C.RISPARMIO])}</div>
-    <div id="dettaglio">${ui.fetta ? dettaglio(q, ui.fetta) : `<p class="nota">Tocca una fetta o una voce per vedere il dettaglio.</p>`}</div>
-    <div class="due">${carta("Affitto e abbonamenti", scadenze)}
-      ${carta("Quanto hai speso", ["Casa", "Macchina", "Mediche", "Altro"].map((v) => barra(v, perVoce[v], q.piano[v] ?? 0)).join("") +
-        (perCategoria["Da classificare"] > 0 ? `<p>Senza categoria: ${euro(perCategoria["Da classificare"])}</p>` : "") +
-        `<p>Spese extra nel ${q.mese.slice(0, 4)} (conto annuale): <b>${euro(C.extraAnno(q.movimenti, q.mese.slice(0, 4))[0])}</b></p>`)}</div>
-    ${riquadro("previsto", "Previsto e speso", tabella(["Voce", "Previsto", "Speso", "Resta", "A fine mese"],
-        righe.map((r) => [r.voce, euro(r.previsto), euro(r.speso), euro(r.resta), euro(r.previsione)])) +
-      `<p>Entrate del mese: ${euro(-categorie.Entrate)}</p><p>Spese extra del mese, fuori dal piano: ${euro(categorie[C.ANNUALE])}</p>` +
-      righe.filter((r) => r.previsto && r.previsione > r.previsto).map((r) => `<p class="allarme">${r.voce}: di questo passo superi il previsto di ${euro(r.previsione - r.previsto)}</p>`).join(""))}`;
-}
-
-// --- Spese ----------------------------------------------------------------------
-function spese(q) {
-  const [mesi, serie] = C.andamento(q.movimenti);
-  let testa = `<p class="nota">Importa gli estratti in Gestisci.</p>`;
-  if (mesi.length) {
-    const ultimi = mesi.slice(-3);
-    testa = carta("Speso negli ultimi mesi completi", colonne(mesi.map(meseCorto), serie, euro)) +
-      carta(`Dove spendi di più <span class="nota">(${ultimi.map(nomeMese).join(", ")})</span>`,
-        tabella(["Descrizione", "Totale", "Volte"], C.doveSpendi(q.movimenti, ultimi).map(([d, c, n]) => [h(d), euro(c), n])));
-  }
-  const anni = [...new Set(q.movimenti.map((m) => m.data.slice(0, 4)).concat(q.mese.slice(0, 4)))].sort().reverse();
-  const anno = anni.includes(ui.anno) ? ui.anno : q.mese.slice(0, 4);
-  const [totale, righe] = C.extraAnno(q.movimenti, anno);
-  return testa + carta("Spese extra (istituzioni, professionisti)",
-    `<label>Anno <select data-azione="anno">${scelte(anni, anno)}</select></label><strong class="grande">${euro(totale)}</strong>${tabellaMovimenti(righe)}`);
-}
-
-// --- Investimenti -----------------------------------------------------------------
 function investimenti(q) {
-  const [medie, mesiMedie] = C.mediaMesiPrima(q.movimenti, q.mese);
-  const spesaMedia = Object.entries(medie).filter(([v]) => v !== C.RISPARMIO).reduce((s, [, c]) => s + c, 0);
-  let pagina = `<p class="avviso">Qui trovi riferimenti generali e conti sui tuoi numeri. Cosa comprare non te lo dico: non sono un consulente abilitato.</p>`;
-
-  let fondo = `<p class="nota">Servono gli estratti di almeno un mese.</p>`;
-  if (spesaMedia) {
-    const gia = q.saldi.Risparmi?.centesimi ?? 0;
-    const [obiettivo, manca, quanti] = C.fondoEmergenza(spesaMedia, ui.volte, gia, q.piano[C.RISPARMIO]);
-    fondo = `<label>Mesi di spese da tenere da parte: <b>${ui.volte}</b><input type="range" min="1" max="6" value="${ui.volte}" data-azione="volte"></label>
-      <div class="barra"><span>${euro(gia)} nel deposito, obiettivo ${euro(obiettivo)}</span><div><i style="width:${Math.min(gia / obiettivo, 1) * 100}%;background:#00b894"></i></div></div>
-      ${manca && quanti ? `<p>Mettendo ${euro(q.piano[C.RISPARMIO])} al mese nel deposito ci arrivi in ${quanti} mesi.</p>` : ""}
-      <p class="nota">La <a href="${CONSOB}" target="_blank" rel="noopener">guida Consob</a> suggerisce un fondo emergenze fino a 6 volte le spese medie mensili.
-      Spesa media usata: ${euro(spesaMedia)} (${mesiMedie.map(nomeMese).join(", ")}), anche quelle senza categoria, senza le spese extra annuali.</p>`;
-  }
-  pagina += carta("1. Il fondo di emergenza", fondo);
-
-  if (spesaMedia && q.piano.Stipendio) {
-    const gruppi = C.regola503020(medie, q.piano.Stipendio);
-    pagina += carta("2. Le tue spese con la regola 50-30-20",
-      tabella(["Gruppo", "Tu al mese", "Tu", "Guida Consob"], gruppi.map((r) => [r.gruppo, euro(r.centesimi), r.percento + "%", r.consob ? r.consob + "%" : ""])) +
-      (gruppi.at(-1).centesimi < 0 ? `<p class="allarme">In quei mesi è uscito in media più dell'ultimo stipendio.</p>` : "") +
-      (gruppi[2].percento >= 10 ? `<p>Il ${gruppi[2].percento}% è senza categoria: assegnalo in Gestisci, Regole, per avere numeri affidabili.</p>` : "") +
-      `<p class="nota">Regola riportata dalla <a href="${CONSOB}" target="_blank" rel="noopener">guida Consob</a>: 50% necessità, 30% desideri, 20% risparmio o debiti.
-       Ho contato come necessità affitto, casa (col supermercato), macchina, abbonamenti e mediche, come desideri la voce Altro.</p>`);
-  }
-  pagina += carta("3. Dove sono i soldi da parte", pannelloRisparmi(q)) + carta("Come si fa con Revolut", guidaRevolut());
-
-  const s = ui.scenario;
-  s.alMese ??= q.piano[C.RISPARMIO] / 100;
-  const campo = (nome, testo) => `<label>${testo}<input type="number" step="any" value="${s[nome]}" data-azione="scenario" data-nome="${nome}"></label>`;
-  const versato = Math.round(s.alMese * 100) * s.anni * 12;
-  pagina += riquadro("scenari", "Quanto può diventare (scenari)", `<p class="nota">Sono ipotesi che scegli tu, non previsioni.</p><div class="campi">
-    ${campo("alMese", "Al mese (€)")}${campo("anni", "Anni")}${campo("male", "Rendimento annuo se va male (%)")}${campo("medio", "Rendimento annuo di mezzo (%)")}
-    ${campo("bene", "Rendimento annuo se va bene (%)")}${campo("costo", "Costo annuo dello strumento (%)")}</div>` +
-    tabella(["Scenario", "Versato", "Alla fine"], [["Va male", s.male], ["Di mezzo", s.medio], ["Va bene", s.bene]]
-      .map(([nome, r]) => [nome, euro(versato), euro(C.scenarioAccumulo(Math.round(s.alMese * 100), s.anni, r, s.costo))])));
-
+  const investito = quanto(q, INVESTITI), daParte = quanto(q, DA_PARTE);
+  const miei = q.riepilogo.length ? tabella(["Strumento", "Messo", "Vale oggi", "Differenza"], q.riepilogo.map((r) =>
+      [h(r.strumento), euro(r.messo), r.valore === null ? "" : euro(r.valore), r.differenza === null ? "" : euro(r.differenza)])) +
+    riquadro("valore", "Aggiorna un valore", `<form data-modulo="valore" class="campi"><label>Strumento<select name="strumento">${scelte(q.riepilogo.map((r) => r.strumento))}</select></label>
+      <label>Quanto vale oggi (€)<input name="valore" inputmode="decimal" required></label><button>Salva il valore</button></form>`)
+    : `<p class="nota">Non hai ancora registrato ordini.</p>`;
   const registro = `<form data-modulo="acquisto" class="campi">
       <label>Data dell'ordine<input type="date" name="data" value="${q.oggi}" required></label>
       <label>Strumento (nome o sigla)<input name="strumento" required></label>
       <label>Tipo<select name="tipo">${scelte(C.TIPI_STRUMENTO)}</select></label>
       <label>Importo (€), vendita con il meno<input name="importo" inputmode="decimal" required></label>
       <label>Commissioni (€)<input name="costi" inputmode="decimal"></label>
-      <label>Perché<input name="perche"></label><button>Aggiungi al registro</button></form>` +
-    (q.riepilogo.length ? tabella(["Strumento", "Tipo", "Messo", "Vale oggi", "Differenza"], q.riepilogo.map((r) =>
-        [h(r.strumento), r.tipo, euro(r.messo), r.valore === null ? "" : euro(r.valore), r.differenza === null ? "" : euro(r.differenza)])) +
-      `<form data-modulo="valore" class="campi"><label>Aggiorna il valore di<select name="strumento">${scelte(q.riepilogo.map((r) => r.strumento))}</select></label>
-       <label>Quanto vale oggi (€)<input name="valore" inputmode="decimal" required></label><button>Salva il valore</button></form>` : "");
-  return pagina + riquadro("registro", "Il registro dei tuoi ordini", registro);
+      <label>Perché<input name="perche"></label><button>Aggiungi</button></form>`;
+  const s = ui.scenario;
+  s.alMese ??= q.piano[C.RISPARMIO] / 100;
+  const campo = (nome, testo) => `<label>${testo}<input type="number" step="any" value="${s[nome]}" data-azione="scenario" data-nome="${nome}"></label>`;
+  const versato = Math.round(s.alMese * 100) * s.anni * 12;
+  const scenari = `<p class="nota">Sono ipotesi che scegli tu, non previsioni.</p><div class="campi">
+    ${campo("alMese", "Al mese (€)")}${campo("anni", "Anni")}${campo("male", "Rendimento annuo se va male (%)")}${campo("medio", "Rendimento annuo di mezzo (%)")}
+    ${campo("bene", "Rendimento annuo se va bene (%)")}${campo("costo", "Costo annuo dello strumento (%)")}</div>` +
+    tabella(["Scenario", "Versato", "Alla fine"], [["Va male", s.male], ["Di mezzo", s.medio], ["Va bene", s.bene]]
+      .map(([nome, r]) => [nome, euro(versato), euro(C.scenarioAccumulo(Math.round(s.alMese * 100), s.anni, r, s.costo))]));
+  const soloVersato = INVESTITI.some((p) => q.saldi[p]?.fonte === "versato" && quanto(q, [p]) === q.saldi[p].centesimi && q.saldi[p].centesimi > 0);
+  return numero(soloVersato ? "Hai versato" : "Investito oggi", investito, soloVersato ? "il valore di oggi scrivilo con ⚙, in Saldi"
+      : daParte ? `il ${Math.round((100 * investito) / daParte)}% di quello che hai da parte` : "lo scrivi con ⚙, in Saldi") +
+    carta("I tuoi strumenti", miei + riquadro("registro", "+ Registra un ordine", registro)) +
+    carta("Cosa c'è su Revolut", guidaRevolut()) +
+    riquadro("scenari", "Quanto può diventare", scenari);
 }
 
-// --- Gestisci ---------------------------------------------------------------------
-function gestisciMovimenti(q) {
-  const delMese = q.movimenti.filter((m) => m.data.startsWith(q.mese)).reverse();
-  const predefinito = q.oggi.startsWith(q.mese) ? q.oggi : q.mese + "-01";
+// --- Impostazioni (⚙): le cose che si fanno di rado -----------------------------
+function impostazioni(q) {
   const rapporto = ui.rapporto ? tabella(["File", "Movimenti", "Conti"], ui.rapporto.map((r) => [h(r.file), r.movimenti, r.conti])) : "";
-  return carta("Estratti conto", `<p class="nota">Il PDF si legge qui sul dispositivo. Serve la rete la prima volta.</p>
-      <label class="bottone">Importa estratti (PDF)<input type="file" accept="application/pdf" multiple data-azione="importa" hidden></label>${rapporto}`) +
-    carta("Aggiungi una spesa", `<form data-modulo="spesa" class="campi">
-      <label>Data<input type="date" name="data" value="${predefinito}" required></label>
-      <label>Importo (€), rimborso con il meno<input name="importo" inputmode="decimal" required></label>
-      <label>Descrizione<input name="descrizione"></label>
-      <label>Conto<select name="conto">${scelte(C.CONTI)}</select></label>
-      <label>Categoria<select name="categoria">${scelte(["Automatica", ...Object.keys(C.CATEGORIE)])}</select></label>
-      <button>Aggiungi</button></form>`) +
-    carta(`Movimenti di ${nomeMese(q.mese)}`, delMese.length ? delMese.map((m) => `<div class="movimento">
-      <div><b>${h(m.descrizione.split(" | ")[0]) || "senza descrizione"}</b><span class="nota">${dataIt(m.data)} · ${h(m.conto)}</span></div>
-      <strong>${euro(m.centesimi)}</strong>
-      <select data-azione="categoria" data-id="${m.id}" aria-label="Categoria">${scelte(Object.keys(C.CATEGORIE), m.categoria)}</select>
-      <button class="leggero" data-azione="elimina" data-raccolta="movimenti" data-id="${m.id}">${ui.conferma === m.id ? "Confermi?" : "Elimina"}</button></div>`).join("")
-      : `<p class="nota">Nessuna spesa in questo mese.</p>`);
-}
+  const estratti = `<p class="nota">Il PDF si legge qui sul dispositivo.</p>
+    <label class="bottone">Scegli i PDF<input type="file" accept="application/pdf" multiple data-azione="importa" hidden></label>${rapporto}`;
 
-function gestisciRegole(q) {
-  const frequenti = C.descrizioniFrequenti(q.movimenti);
-  return carta("Nuova regola", `<form data-modulo="regola" class="campi"><label>Se la descrizione contiene<input name="parola" required></label>
-      <label>allora la categoria è<select name="categoria">${scelte(Object.keys(C.CATEGORIE))}</select></label><button>Aggiungi la regola</button></form>`) +
-    (frequenti.length ? carta("Da classificare, le più frequenti", frequenti.map(([d, n]) => `<div class="movimento"><div><b>${h(d)}</b><span class="nota">${n} volte</span></div>
-      <select data-azione="frequente" data-parola="${h(d)}" aria-label="Categoria">${scelte(Object.keys(C.CATEGORIE), "Da classificare")}</select></div>`).join("")) : "") +
-    riquadro("regole", `Tutte le regole (${dati.regole.length})`, tabella(["Parola", "Categoria", ""], dati.regole.map((r) =>
-      [h(r.parola), h(r.categoria), `<button class="leggero" data-azione="elimina" data-raccolta="regole" data-id="${h(r.id)}">${ui.conferma === r.id ? "Confermi?" : "Elimina"}</button>`])));
-}
-
-function gestisciImpostazioni(q) {
-  const [medie, usati] = C.mediaMesiPrima(q.movimenti, q.mese);
   const campi = ["Stipendio", "Affitto", "Casa", "Macchina", ...q.abbonamenti.map((a) => a.nome), "Mediche", "Altro"];
   const conti = C.divisioneConti(q.piano, q.abbonamenti);
-  return carta("Il piano di ogni mese",
-      (q.meseLetto ? `<p class="nota">Ultimo stipendio letto su BPER: ${euro(q.letto)} (${nomeMese(q.meseLetto)}).</p>` : "") +
-      (usati.length ? `<p class="nota">Speso in media al mese (${usati.join(", ")}): ${Object.entries(medie).map(([v, c]) => v.toLowerCase() + " " + euro(c)).join(", ")}</p>` : "") +
-      `<form data-modulo="piano" class="campi">${campi.map((v) => `<label>${h(v)} (€)<input name="${h(v)}" inputmode="decimal" value="${(q.piano[v] ?? 0) / 100}"></label>`).join("")}
-       <label>Risparmio e investimenti (% dello stipendio)<input type="number" min="0" max="100" name="Quota" value="${q.piano.Quota}"></label><button>Salva il piano</button></form>
-       <p>Da spostare su Revolut: <b>${euro(conti.suRevolut)}</b></p>${conti.nonAssegnato < 0 ? `<p class="allarme">Il piano supera lo stipendio di ${euro(-conti.nonAssegnato)}</p>` : ""}`) +
-    carta("Saldi e valori di oggi", `<form data-modulo="saldo" class="campi"><label>Dove<select name="conto">${scelte(C.POSTI)}</select></label>
-      <label>Quanto c'è oggi (€)<input name="quanto" inputmode="decimal" required></label><button>Salva il saldo</button></form>`) +
-    carta("Abbonamenti", q.abbonamenti.map((a) => `<div class="movimento"><div><b>${h(a.nome)}</b><span class="nota">riconosciuto da: ${h(a.parole.join(", "))} · esce da ${h(a.conto)}</span></div>
-        <button class="leggero" data-azione="via-abbonamento" data-nome="${h(a.nome)}">${ui.conferma === "a:" + a.nome ? "Confermi?" : "Elimina"}</button></div>`).join("") +
-      `<form data-modulo="abbonamento" class="campi"><label>Nome<input name="nome" required></label><label>Parole nell'estratto, separate da virgole<input name="parole"></label>
-       <label>Esce da<select name="conto">${scelte(["Revolut", "BPER"])}</select></label><button>Aggiungi abbonamento</button></form>`) +
-    carta("Altro", `<form data-modulo="altro" class="campi"><label>Il tuo nome come compare negli estratti (uno per riga), per riconoscere i giroconti
-      <textarea name="nomi" rows="3">${h((dati.impostazioni.mieiNomi ?? []).join("\n"))}</textarea></label>
-      <label>Primo mese da mostrare<input type="month" name="inizio" value="${dati.impostazioni.inizio ?? ""}"></label><button>Salva</button></form>`);
-}
+  const piano = (q.meseLetto ? `<p class="nota">Ultimo stipendio letto su BPER: ${euro(q.letto)} (${nomeMese(q.meseLetto)}).</p>` : "") +
+    `<form data-modulo="piano" class="campi">${campi.map((v) => `<label>${h(v)} (€)<input name="${h(v)}" inputmode="decimal" value="${(q.piano[v] ?? 0) / 100}"></label>`).join("")}
+      <label>Risparmio (% dello stipendio)<input type="number" min="0" max="100" name="Quota" value="${q.piano.Quota}"></label><button>Salva il piano</button></form>
+    <p>Da spostare su Revolut: <b>${euro(conti.suRevolut)}</b></p>${conti.nonAssegnato < 0 ? `<p class="allarme">Il piano supera lo stipendio di ${euro(-conti.nonAssegnato)}</p>` : ""}`;
 
-function gestisciCopia() {
-  return carta("Copia dei dati", `<p class="nota">La copia è un file con tutti i tuoi dati: tienila in un posto sicuro.</p>
-      <p><button data-azione="scarica">Scarica una copia</button></p>
-      <label class="bottone leggero">Carica una copia<input type="file" accept="application/json" data-azione="carica" hidden></label>`) +
-    carta("Accesso", `<p>${h(utente.email)}</p><button class="leggero" data-azione="esci">${ui.conferma === "esci" ? "Confermi? Toglie i dati da questo dispositivo" : "Esci"}</button>`);
-}
+  const saldi = `<form data-modulo="saldo" class="campi"><label>Dove<select name="conto">${scelte(C.POSTI)}</select></label>
+    <label>Quanto c'è oggi (€)<input name="quanto" inputmode="decimal" required></label><button>Salva il saldo</button></form>`;
 
-function gestisci(q) {
-  const viste = { movimenti: gestisciMovimenti, regole: gestisciRegole, impostazioni: gestisciImpostazioni, copia: gestisciCopia };
-  return `<nav class="sotto">${Object.keys(viste).map((v) => `<button data-azione="sotto" data-nome="${v}" class="${ui.sotto === v ? "attivo" : ""}">${v[0].toUpperCase() + v.slice(1)}</button>`).join("")}</nav>` + viste[ui.sotto](q);
+  const frequenti = C.descrizioniFrequenti(q.movimenti);
+  const categorie = `<form data-modulo="regola" class="campi"><label>Se la descrizione contiene<input name="parola" required></label>
+      <label>allora la categoria è<select name="categoria">${scelte(Object.keys(C.CATEGORIE))}</select></label><button>Aggiungi la regola</button></form>` +
+    (frequenti.length ? `<h2>Senza categoria, le più frequenti</h2>` + frequenti.map(([d, n]) => `<div class="movimento"><div><b>${h(d)}</b><span class="nota">${n} volte</span></div>
+      <select data-azione="frequente" data-parola="${h(d)}" aria-label="Categoria">${scelte(Object.keys(C.CATEGORIE), "Da classificare")}</select></div>`).join("") : "") +
+    riquadro("tutte-regole", `Tutte le regole (${dati.regole.length})`, tabella(["Parola", "Categoria", ""], dati.regole.map((r) =>
+      [h(r.parola), h(r.categoria), `<button class="leggero" data-azione="elimina" data-raccolta="regole" data-id="${h(r.id)}">${ui.conferma === r.id ? "Confermi?" : "Elimina"}</button>`])));
+
+  const abbonamenti = q.abbonamenti.map((a) => `<div class="movimento"><div><b>${h(a.nome)}</b><span class="nota">riconosciuto da: ${h(a.parole.join(", "))} · esce da ${h(a.conto)}</span></div>
+      <button class="leggero" data-azione="via-abbonamento" data-nome="${h(a.nome)}">${ui.conferma === "a:" + a.nome ? "Confermi?" : "Elimina"}</button></div>`).join("") +
+    `<form data-modulo="abbonamento" class="campi"><label>Nome<input name="nome" required></label><label>Parole nell'estratto, separate da virgole<input name="parole"></label>
+      <label>Esce da<select name="conto">${scelte(["Revolut", "BPER"])}</select></label><button>Aggiungi abbonamento</button></form>`;
+
+  const nomi = `<form data-modulo="altro" class="campi"><label>Il tuo nome come compare negli estratti (uno per riga), per riconoscere i giroconti
+    <textarea name="nomi" rows="3">${h((dati.impostazioni.mieiNomi ?? []).join("\n"))}</textarea></label>
+    <label>Primo mese da contare<input type="month" name="inizio" value="${dati.impostazioni.inizio ?? ""}"></label><button>Salva</button></form>`;
+
+  const copia = `<p class="nota">La copia è un file con tutti i tuoi dati: tienila in un posto sicuro.</p>
+    <p><button data-azione="scarica">Scarica una copia</button></p>
+    <label class="bottone leggero">Carica una copia<input type="file" accept="application/json" data-azione="carica" hidden></label>
+    <p>${h(utente.email)}</p><button class="leggero" data-azione="esci">${ui.conferma === "esci" ? "Confermi? Toglie i dati da questo dispositivo" : "Esci"}</button>`;
+
+  return riquadro("importa", "Importa estratti (PDF)", estratti) + riquadro("piano", "Stipendio e piano", piano) +
+    riquadro("saldi", "Saldi di oggi", saldi) + riquadro("categorie", "Categorie automatiche", categorie) +
+    riquadro("abbonamenti", "Abbonamenti", abbonamenti) + riquadro("nomi", "Nome e primo mese", nomi) +
+    riquadro("copia", "Copia dei dati e accesso", copia);
 }
 
 // --- la pagina intera ---------------------------------------------------------------
+const SCHEDE = [["mese", "Mese", meseInCorso], ["storico", "Storico", storico], ["risparmi", "Risparmi", risparmi], ["investimenti", "Investimenti", investimenti]];
+
 function disegna() {
   if (!dati) return;
   const q = quadro();
@@ -285,15 +242,14 @@ function disegna() {
   const scritti = [...radice.querySelectorAll("form [name]")].filter((e) => toccato(e) || e === document.activeElement)
     .map((e) => [e.form.dataset.modulo, e.name, e.value]);
   const attivo = document.activeElement?.name && [document.activeElement.form?.dataset.modulo, document.activeElement.name];
-  const viste = { home, spese, investimenti, gestisci };
   const rete = !navigator.onLine ? "senza rete: salvato qui" : stato.pendente ? "invio in corso" : stato.daCache ? "copia sul dispositivo" : "allineato";
-  radice.innerHTML = `<header><select data-azione="mese" aria-label="Mese">${q.mesi.map((m) =>
-      `<option value="${m}" ${m === q.mese ? "selected" : ""}>${nomeMese(m).replace(/^./, (c) => c.toUpperCase())}</option>`).join("")}</select>
-      <span class="stato ${navigator.onLine && !stato.pendente ? "ok" : ""}">${archivio.prova ? "prova" : rete}</span></header>
+  const [, titolo, vista] = SCHEDE.find(([id]) => id === ui.scheda) ?? ["impostazioni", "Impostazioni", impostazioni];
+  radice.innerHTML = `<header><h1>${titolo}</h1>
+      <span class="stato ${navigator.onLine && !stato.pendente ? "ok" : ""}">${archivio.prova ? "prova" : rete}</span>
+      <button class="ingranaggio" data-azione="scheda" data-nome="impostazioni" aria-label="Impostazioni">⚙</button></header>
     ${ui.avviso ? `<p class="avviso" data-azione="chiudi-avviso">${h(ui.avviso)} ✕</p>` : ""}
-    <main>${viste[ui.scheda](q)}</main>
-    <nav class="schede">${[["home", "Home"], ["spese", "Spese"], ["investimenti", "Investimenti"], ["gestisci", "Gestisci"]].map(([id, nome]) =>
-      `<button data-azione="scheda" data-nome="${id}" class="${ui.scheda === id ? "attivo" : ""}">${nome}</button>`).join("")}</nav>`;
+    <main>${vista(q)}</main>
+    <nav class="schede">${SCHEDE.map(([id, nome]) => `<button data-azione="scheda" data-nome="${id}" class="${ui.scheda === id ? "attivo" : ""}">${nome}</button>`).join("")}</nav>`;
   for (const [modulo, nome, valore] of scritti) {
     const campo = radice.querySelector(`form[data-modulo="${modulo}"] [name="${CSS.escape(nome)}"]`);
     if (campo) campo.value = valore;
@@ -372,6 +328,10 @@ const moduli = {
     const categoria = v.categoria === "Automatica" ? C.categoriaDaRegole(v.descrizione, dati.regole) : v.categoria;
     salva("movimenti", idNuovo(), { data: v.data, centesimi: importo, descrizione: v.descrizione, conto: v.conto, categoria, origine: "manuale" });
     ui.mese = v.data.slice(0, 7);
+    ui.aperti.delete("spesa");
+    const { attuale } = quadro();
+    ui.avviso = `Salvata: ${euro(importo)}, ${categoria === "Da classificare" ? "senza categoria" : categoria}.` +
+      (ui.mese === attuale ? "" : ` È di ${nomeMese(ui.mese)}: il conto di ${nomeMese(attuale)} non cambia.`);
   },
   regola(v) { if (v.parola.trim()) nuovaRegola(v.parola.trim(), v.categoria); },
   piano(v) {
@@ -419,8 +379,7 @@ radice.addEventListener("click", (evento) => {
     if (ui.conferma === chiave) { ui.conferma = null; fai(); } else ui.conferma = chiave;
   };
   if (azione === "accedi") return void archivio.accedi().catch((err) => alertIn(err.message));
-  if (azione === "scheda") { ui.scheda = nome; ui.conferma = null; window.scrollTo(0, 0); }
-  else if (azione === "sotto") ui.sotto = nome;
+  if (azione === "scheda") { ui.scheda = nome; ui.conferma = null; ui.avviso = ""; window.scrollTo(0, 0); }
   else if (azione === "fetta") ui.fetta = nome;
   else if (azione === "chiudi-avviso") ui.avviso = "";
   else if (azione === "scarica") return void scaricaCopia();
@@ -440,8 +399,6 @@ radice.addEventListener("change", (evento) => {
   if (azione === "importa") return void importaPdf([...e.files]).catch(fallito);
   if (azione === "carica") return void caricaCopia(e.files[0]).catch(fallito);
   if (azione === "mese") ui.mese = e.value;
-  if (azione === "anno") ui.anno = e.value;
-  if (azione === "volte") ui.volte = Number(e.value);
   if (azione === "scenario") ui.scenario[nome] = Number(e.value);
   if (azione === "categoria") salva("movimenti", id, { ...senzaId(dati.movimenti.find((m) => m.id === id)), categoria: e.value });
   if (azione === "frequente") nuovaRegola(parola, e.value);
