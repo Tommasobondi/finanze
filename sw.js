@@ -1,8 +1,13 @@
 // Il "service worker" tiene una copia del programma sul dispositivo, così l'app
 // si apre anche senza rete (https://developer.mozilla.org/docs/Web/API/Service_Worker_API).
-const COPIA = "finanze-1";
+const COPIA = "finanze-2";
+const SDK = "https://www.gstatic.com/firebasejs/13.5.1";
+const PDF = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/6.5.438";
 const PROGRAMMA = ["./", "index.html", "stile.css", "manifest.webmanifest", "icone/icona.svg", "icone/icona-192.png",
-  "js/app.js", "js/calcoli.js", "js/importa.js", "js/archivio.js", "js/grafici.js", "js/revolut.js", "js/config.js"];
+  "js/app.js", "js/calcoli.js", "js/importa.js", "js/archivio.js", "js/grafici.js", "js/revolut.js", "js/config.js",
+  // le librerie si salvano subito, così l'app si apre senza rete già dopo la prima volta
+  `${SDK}/firebase-app.js`, `${SDK}/firebase-auth.js`, `${SDK}/firebase-firestore.js`,
+  `${PDF}/pdf.min.mjs`, `${PDF}/pdf.worker.min.mjs`];
 const LIBRERIE = ["https://www.gstatic.com/firebasejs/", "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/"];
 
 self.addEventListener("install", (e) => {
@@ -10,7 +15,11 @@ self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(COPIA).then((c) => c.addAll(PROGRAMMA)));
 });
 
-self.addEventListener("activate", (e) => e.waitUntil(clients.claim()));
+self.addEventListener("activate", (e) => e.waitUntil((async () => {
+  // toglie solo le copie vecchie di questa app: l'indirizzo github.io è condiviso con altre pagine
+  for (const nome of await caches.keys()) if (nome.startsWith("finanze-") && nome !== COPIA) await caches.delete(nome);
+  await clients.claim();
+})()));
 
 self.addEventListener("fetch", (e) => {
   const indirizzo = e.request.url;
