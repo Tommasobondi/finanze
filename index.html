@@ -2,6 +2,26 @@
 <html lang="it">
 <head>
   <meta charset="utf-8">
+  <!-- Lista dei siti permessi (Content Security Policy): quello che non è qui, il browser lo blocca.
+       https://developer.mozilla.org/docs/Web/HTTP/Guides/CSP
+       default-src  di base, solo i file dell'app
+       script-src   codice: l'app, Firebase e pdf.js (solo quelle versioni) e l'accesso di Google
+       worker-src   programmi in secondo piano: il service worker e quello di pdf.js
+       connect-src  dove si possono mandare e chiedere dati: solo il database e l'accesso di Google
+       frame-src    la finestrella nascosta che Firebase usa per l'accesso
+       style-src    il foglio di stile e i colori scritti dentro la pagina (barre e torte)
+       Se si cambia versione a Firebase o a pdf.js, va cambiata anche qui. -->
+  <meta http-equiv="Content-Security-Policy" content="
+    default-src 'self';
+    script-src 'self' https://www.gstatic.com/firebasejs/13.5.1/ https://cdnjs.cloudflare.com/ajax/libs/pdf.js/6.5.438/ https://apis.google.com;
+    worker-src 'self' blob:;
+    connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com;
+    frame-src https://le-mie-finanze-684b4.firebaseapp.com;
+    style-src 'self' 'unsafe-inline';
+    img-src 'self' data:;
+    object-src 'none';
+    base-uri 'none';
+    form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#257de0">
   <meta name="robots" content="noindex">
