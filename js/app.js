@@ -77,10 +77,10 @@ function barra(testo, fatto, obiettivo, colore) {
   return `<div class="barra"><span>${testo}: <b>${euro(fatto)}</b> di ${euro(obiettivo)}</span><div><i style="width:${quota}%;background:${colore}"></i></div></div>`;
 }
 
-// torta con la sua legenda; con "tocca" le voci aprono il dettaglio
-function grafico(fette, tocca) {
-  const voci = fette.filter(([, c]) => c > 0);
-  if (!voci.length) return `<p class="nota">Niente da mostrare.</p>`;
+// torta con la sua legenda; con "tocca" le voci aprono il dettaglio.
+// La legenda elenca anche le voci a zero quando è tutto vuoto, o se lo chiede "tutte"
+function grafico(fette, tocca, tutte = false) {
+  const voci = tutte || !fette.some(([, c]) => c > 0) ? fette : fette.filter(([, c]) => c > 0);
   return torta(fette, euro) + `<div class="legenda">${voci.map(([n, c]) =>
     `<button ${tocca ? `data-azione="fetta" data-nome="${n}"` : ""}><i style="background:${COLORE[n]}"></i>${n}<b>${euro(c)}</b></button>`).join("")}</div>`;
 }
@@ -126,7 +126,7 @@ function meseInCorso(q) {
 // --- Storico: i mesi passati ----------------------------------------------------
 function storico(q) {
   const fette = [["Conto Revolut", q.sulConto], ["Risparmi", q.contanti.adesso], ["Investimenti", q.investiti.adesso]];
-  const cima = carta(`Tutti i tuoi soldi: ${euro(somma(fette.map(([, c]) => Math.max(c, 0))))}`, grafico(fette, false)) +
+  const cima = carta(`Tutti i tuoi soldi: ${euro(somma(fette.map(([, c]) => Math.max(c, 0))))}`, grafico(fette, false, true)) +
     riquadro("conto", "Aggiorna il saldo di Revolut", `<form data-modulo="saldo" class="campi">
       <label>Sul conto adesso (€)<input name="conto" inputmode="decimal" required></label><button>Salva</button></form>`);
   const scelto = q.mesi.includes(ui.mese) ? ui.mese : q.mesi.filter((m) => m <= q.attuale).at(-1);

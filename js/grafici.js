@@ -14,6 +14,9 @@ export function torta(fette, formato) {
   const piene = fette.filter(([, c]) => c > 0);
   const totale = piene.reduce((s, [, c]) => s + c, 0);
   const R = 100, r = 62;
+  // niente ancora da disegnare: un anello grigio, che si colora appena ci sono cifre
+  if (!totale) return `<svg class="torta" viewBox="-102 -102 204 204" role="img" aria-label="Grafico ancora vuoto">
+    <circle r="${(R + r) / 2}" fill="none" stroke="var(--bordo)" stroke-width="${R - r}"/></svg>`;
   let angolo = -Math.PI / 2;
   const punto = (raggio, a) => `${(raggio * Math.cos(a)).toFixed(2)} ${(raggio * Math.sin(a)).toFixed(2)}`;
   const spicchi = piene.map(([nome, c]) => {
