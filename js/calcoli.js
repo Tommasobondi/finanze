@@ -44,10 +44,21 @@ export function categoriaDaRegole(descrizione, regole) {
 
 // il piano salvato, con lo stipendio letto, la somma degli abbonamenti e la quota risparmio
 export function pianoCompleto(salvato, stipendioLettoCent, abbonamenti) {
-  const piano = { Affitto: 0, Casa: 0, Macchina: 0, Quota: 25, Stipendio: stipendioLettoCent, ...salvato };
+  const piano = { Affitto: 0, Casa: 0, Macchina: 0, Quota: 25, QuotaContanti: 30, Stipendio: stipendioLettoCent, ...salvato };
   piano.Abbonamenti = somma(abbonamenti.filter((a) => !a.annuale).map((a) => piano[a.nome] ?? 0));   // solo quelli di ogni mese
   piano[RISPARMIO] = Math.round((piano.Stipendio * piano.Quota) / 100);
+  // la regola del risparmio: una parte resta in contanti, il resto si investe
+  piano.InContanti = Math.round((piano[RISPARMIO] * piano.QuotaContanti) / 100);
+  piano.DaInvestire = piano[RISPARMIO] - piano.InContanti;
   return piano;
+}
+
+// messo da parte nel mese: [in contanti (categoria Risparmio), investito]
+// per l'investito vale il più grande tra i movimenti "Investimenti" e gli ordini nel registro, per non contare due volte
+export function messoDaParte(movimenti, acquisti, mese) {
+  const [, perCategoria] = spesoDelMese(movimenti, mese);
+  const ordini = somma(acquisti.filter((a) => a.data.startsWith(mese)).map((a) => a.centesimi));
+  return [perCategoria.Risparmio, Math.max(perCategoria.Investimenti, ordini)];
 }
 
 // l'ultimo stipendio visto su BPER: entrate da 500 € in su, sommate per mese
@@ -189,11 +200,11 @@ export function saldiPiuRecenti(righe) {
   return scelti;
 }
 
-export function fettePatrimonio(saldi, valoreRegistro = 0) {
+export function fettePatrimonio(saldi, valoreRegistro = 0, quandoRegistro = 0) {
   return POSTI.map((posto) => {
     const saldo = saldi[posto];
     let centesimi = saldo ? saldo.centesimi : 0;
-    if (posto === "Investimenti" && valoreRegistro && (!saldo || saldo.fonte !== "manuale")) centesimi = valoreRegistro;
+    if (posto === "Investimenti" && valoreRegistro && (!saldo || saldo.fonte !== "manuale" || quandoRegistro > saldo.modificato)) centesimi = valoreRegistro;
     return [posto, Math.max(centesimi, 0)];
   });
 }

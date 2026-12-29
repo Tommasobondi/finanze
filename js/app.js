@@ -46,8 +46,8 @@ function quadro() {
   const piano = C.pianoCompleto(dati.piano, letto, abbonamenti);
   const saldi = C.saldiPiuRecenti(dati.saldi);
   const riepilogo = C.riepilogoInvestimenti(dati.acquisti, dati.valori);
-  const soldi = C.fettePatrimonio(saldi, riepilogo.reduce((s, r) => s + (r.valore ?? 0), 0));
-  return { oggi, abbonamenti, inizio, attuale, mesi, letto, meseLetto, piano, saldi, riepilogo, soldi, movimenti };
+  const soldi = C.fettePatrimonio(saldi, riepilogo.reduce((s, r) => s + (r.valore ?? 0), 0), Math.max(0, ...dati.valori.map((v) => v.modificato ?? 0)));
+  return { oggi, abbonamenti, inizio, attuale, mesi, letto, meseLetto, piano, saldi, riepilogo, soldi, movimenti, acquisti: dati.acquisti };
 }
 
 const INVESTITI = ["Investimenti", "Cripto"];
@@ -83,7 +83,7 @@ function lista(righe) {
 // --- Mese: quanto puoi ancora spendere ----------------------------------------
 function dettaglio(q, fetta) {
   if (fetta === "Libero") return `<p class="nota">La parte dello stipendio che il piano non ha assegnato.</p>`;
-  if (fetta === C.RISPARMIO) return `<p class="nota">Il ${q.piano.Quota}% dello stipendio: lo segui in Risparmi.</p>`;
+  if (fetta === C.RISPARMIO) return `<p class="nota">Il ${q.piano.Quota}% dello stipendio: ${euro(q.piano.InContanti)} in contanti e ${euro(q.piano.DaInvestire)} investiti. Lo segui in Risparmi.</p>`;
   const previsto = q.piano[fetta] ? `<p class="nota">Nel piano: ${euro(q.piano[fetta])} al mese.</p>` : "";
   return `<h2>${fetta}</h2>${previsto}` + lista(q.movimenti.filter((m) =>
     m.data.startsWith(q.attuale) && (C.CATEGORIE[m.categoria] === fetta || m.categoria === fetta)));
@@ -129,12 +129,14 @@ function storico(q) {
 // --- Risparmi: a che punto sei rispetto agli obiettivi --------------------------
 function risparmi(q) {
   const obiettivo = q.piano[C.RISPARMIO];
-  const messo = (m) => C.spesoDelMese(q.movimenti, m)[0][C.RISPARMIO];
+  const messo = (m) => C.messoDaParte(q.movimenti, q.acquisti, m);
   const mesi = [];
   for (let m = q.inizio; m <= q.attuale; m = piuMesi(m, 1)) mesi.push(m);
-  let obiettivi = barra(`A ${nomeMese(q.attuale)}`, messo(q.attuale), obiettivo, COLORE[C.RISPARMIO]) +
-    `<p class="nota">Il tuo obiettivo: il ${q.piano.Quota}% dello stipendio ogni mese.</p>`;
-  if (mesi.length > 1) obiettivi += barra(`Da ${nomeMese(q.inizio)}`, mesi.reduce((s, m) => s + messo(m), 0), obiettivo * mesi.length, COLORE[C.RISPARMIO]);
+  const [contanti, investiti] = messo(q.attuale);
+  let obiettivi = barra(`In contanti a ${nomeMese(q.attuale)}`, contanti, q.piano.InContanti, COLORE.Risparmi) +
+    barra(`Investiti a ${nomeMese(q.attuale)}`, investiti, q.piano.DaInvestire, COLORE.Investimenti) +
+    `<p class="nota">La regola: ogni mese il ${q.piano.Quota}% dello stipendio (${euro(obiettivo)}), di cui ${q.piano.QuotaContanti}% in contanti e ${100 - q.piano.QuotaContanti}% investito.</p>`;
+  if (mesi.length > 1) obiettivi += barra(`Da ${nomeMese(q.inizio)}`, mesi.reduce((s, m) => s + messo(m)[0] + messo(m)[1], 0), obiettivo * mesi.length, COLORE[C.RISPARMIO]);
   const [medie] = C.mediaMesiPrima(q.movimenti, q.attuale);
   const spesaMedia = Object.entries(medie).filter(([v]) => v !== C.RISPARMIO).reduce((s, [, c]) => s + c, 0);
   if (spesaMedia) obiettivi += barra("Fondo di emergenza", q.saldi.Risparmi?.centesimi ?? 0, C.fondoEmergenza(spesaMedia, 6, 0, 0)[0], COLORE.Risparmi) +
@@ -171,7 +173,7 @@ function investimenti(q) {
       <label>Commissioni (€)<input name="costi" inputmode="decimal"></label>
       <label>Perché<input name="perche"></label><button>Aggiungi</button></form>`;
   const s = ui.scenario;
-  s.alMese ??= q.piano[C.RISPARMIO] / 100;
+  s.alMese ??= q.piano.DaInvestire / 100;
   const campo = (nome, testo) => `<label>${testo}<input type="number" step="any" value="${s[nome]}" data-azione="scenario" data-nome="${nome}"></label>`;
   const versato = Math.round(s.alMese * 100) * s.anni * 12;
   const scenari = `<p class="nota">Sono ipotesi che scegli tu, non previsioni.</p><div class="campi">
@@ -182,6 +184,8 @@ function investimenti(q) {
   const soloVersato = INVESTITI.some((p) => q.saldi[p]?.fonte === "versato" && quanto(q, [p]) === q.saldi[p].centesimi && q.saldi[p].centesimi > 0);
   return numero(soloVersato ? "Hai versato" : "Investito oggi", investito, soloVersato ? "il valore di oggi scrivilo con ⚙, in Saldi"
       : daParte ? `il ${Math.round((100 * investito) / daParte)}% di quello che hai da parte` : "lo scrivi con ⚙, in Saldi") +
+    carta("Da investire", barra(`A ${nomeMese(q.attuale)}`, C.messoDaParte(q.movimenti, q.acquisti, q.attuale)[1], q.piano.DaInvestire, COLORE.Investimenti) +
+      `<p class="nota">Il ${100 - q.piano.QuotaContanti}% di quello che metti da parte.</p>`) +
     carta("I tuoi strumenti", miei + riquadro("registro", "+ Registra un ordine", registro)) +
     carta("Cosa c'è su Revolut", guidaRevolut()) +
     riquadro("scenari", "Quanto può diventare", scenari);
@@ -196,9 +200,9 @@ function impostazioni(q) {
   const campi = ["Stipendio", "Affitto", "Casa", "Macchina", ...q.abbonamenti.map((a) => a.nome), "Mediche", "Altro"];
   const conti = C.divisioneConti(q.piano, q.abbonamenti);
   const annuali = new Set(q.abbonamenti.filter((a) => a.annuale).map((a) => a.nome));
-  const piano = (q.meseLetto ? `<p class="nota">Ultimo stipendio letto su BPER: ${euro(q.letto)} (${nomeMese(q.meseLetto)}).</p>` : "") +
+  const piano = (q.meseLetto ? `<p class="nota">Vale la cifra scritta qui. Ultimo stipendio letto su BPER: ${euro(q.letto)} (${nomeMese(q.meseLetto)}).</p>` : "") +
     `<form data-modulo="piano" class="campi">${campi.map((v) => `<label>${h(v)} (€${annuali.has(v) ? " all'anno" : ""})<input name="${h(v)}" inputmode="decimal" value="${(q.piano[v] ?? 0) / 100}"></label>`).join("")}
-      <label>Risparmio (% dello stipendio)<input type="number" min="0" max="100" name="Quota" value="${q.piano.Quota}"></label><button>Salva il piano</button></form>
+      <label>Risparmio (% dello stipendio)<input type="number" min="0" max="100" name="Quota" value="${q.piano.Quota}"></label><label>di cui in contanti (%), il resto si investe<input type="number" min="0" max="100" name="QuotaContanti" value="${q.piano.QuotaContanti}"></label><button>Salva il piano</button></form>
     <p>Da spostare su Revolut: <b>${euro(conti.suRevolut)}</b></p>${conti.nonAssegnato < 0 ? `<p class="allarme">Il piano supera lo stipendio di ${euro(-conti.nonAssegnato)}</p>` : ""}`;
 
   const saldi = `<form data-modulo="saldo" class="campi"><label>Dove<select name="conto">${scelte(C.POSTI)}</select></label>
@@ -328,7 +332,8 @@ const moduli = {
     if (!importo) throw new Error("Scrivi un importo.");
     // scritta a mano contano anche i nomi degli abbonamenti e "affitto": se no quell'importo si conta due volte
     const nomi = (dati.impostazioni.abbonamenti ?? []).flatMap((a) => a.parole.map((parola) => ({ parola, categoria: "Abbonamenti" })));
-    const regole = [{ parola: "affitto", categoria: "Affitto" }, ...nomi, ...dati.regole];
+    const regole = [{ parola: "affitto", categoria: "Affitto" }, { parola: "risparmi", categoria: "Risparmio" },
+      { parola: "investi", categoria: "Investimenti" }, ...nomi, ...dati.regole];
     const categoria = v.categoria === "Automatica" ? C.categoriaDaRegole(v.descrizione, regole) : v.categoria;
     salva("movimenti", idNuovo(), { data: v.data, centesimi: importo, descrizione: v.descrizione, conto: v.conto, categoria, origine: "manuale" });
     ui.mese = v.data.slice(0, 7);
@@ -340,7 +345,7 @@ const moduli = {
   regola(v) { if (v.parola.trim()) nuovaRegola(v.parola.trim(), v.categoria); },
   piano(v) {
     const nuovo = {};
-    for (const [nome, testo] of Object.entries(v)) nuovo[nome] = nome === "Quota" ? Number(testo) : centesimi(testo) ?? 0;
+    for (const [nome, testo] of Object.entries(v)) nuovo[nome] = nome.startsWith("Quota") ? Number(testo) : centesimi(testo) ?? 0;
     if (nuovo.Stipendio === C.stipendioLetto(dati.movimenti)[0]) delete nuovo.Stipendio;   // resta quello letto
     salva("stato", "piano", nuovo);
     ui.avviso = "Piano salvato.";
