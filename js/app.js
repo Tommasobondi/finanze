@@ -2,7 +2,7 @@
 // "disegna()" riscrive la pagina; i tocchi si ascoltano tutti in un punto solo.
 import * as C from "./calcoli.js";
 import { apriArchivio, idNuovo } from "./archivio.js";
-import { torta, colonne, COLORE } from "./grafici.js";
+import { torta, colonne, COLORE, BLOCCATI } from "./grafici.js";
 import { righeDaPdf, leggiEstratto, unisci, conNomi, pulisci } from "./importa.js";
 import { config } from "./config.js";
 
@@ -63,7 +63,9 @@ function quadro() {
     const aMano = C.messoInTutto(movimenti, acquisti, saldo)[1] - C.messoInTutto(movimenti, [], saldo)[1];
     sulConto = Math.max(saldo.centesimi - somma(usciti.map((m) => m.centesimi)) - aMano, 0);
   }
-  return { oggi, abbonamenti, inizio, attuale, mesi, piano, contanti, investiti, sulConto, movimenti, acquisti };
+  // BPER ed Ethniki: solo l'ultimo saldo scritto (o letto nell'estratto), non entrano in nessun altro conto
+  const altri = BLOCCATI.map((banca) => [banca, C.valoreScritto(dati.saldi, banca, inizio)?.centesimi ?? 0]);
+  return { oggi, abbonamenti, inizio, attuale, mesi, piano, contanti, investiti, sulConto, altri, movimenti, acquisti };
 }
 
 // la data da proporre quando scrivi qualcosa: oggi, ma mai prima del primo mese contato
@@ -82,7 +84,7 @@ function barra(testo, fatto, obiettivo, colore) {
 function grafico(fette, tocca, tutte = false) {
   const voci = tutte || !fette.some(([, c]) => c > 0) ? fette : fette.filter(([, c]) => c > 0);
   return torta(fette, euro) + `<div class="legenda">${voci.map(([n, c]) =>
-    `<button ${tocca ? `data-azione="fetta" data-nome="${n}"` : ""}><i style="background:${COLORE[n]}"></i>${n}<b>${euro(c)}</b></button>`).join("")}</div>`;
+    `<button ${tocca ? `data-azione="fetta" data-nome="${n}"` : ""}><i style="background:${COLORE[n]}"></i>${n}${BLOCCATI.includes(n) ? " 🔒" : ""}<b>${euro(c)}</b></button>`).join("")}</div>`;
 }
 
 // una riga per movimento: toccandola si cambia categoria o si elimina
@@ -125,10 +127,12 @@ function meseInCorso(q) {
 
 // --- Storico: i mesi passati ----------------------------------------------------
 function storico(q) {
-  const fette = [["Conto Revolut", q.sulConto], ["Risparmi", q.contanti.adesso], ["Investimenti", q.investiti.adesso]];
+  const fette = [["Conto Revolut", q.sulConto], ["Risparmi", q.contanti.adesso], ["Investimenti", q.investiti.adesso], ...q.altri];
   const cima = carta(`Tutti i tuoi soldi: ${euro(somma(fette.map(([, c]) => Math.max(c, 0))))}`, grafico(fette, false, true)) +
-    riquadro("conto", "Aggiorna il saldo di Revolut", `<form data-modulo="saldo" class="campi">
-      <label>Sul conto adesso (€)<input name="conto" inputmode="decimal" required></label><button>Salva</button></form>`);
+    riquadro("conto", "Aggiorna i saldi dei conti", `<form data-modulo="saldo" class="campi">
+      <label>Revolut (€)<input name="conto" inputmode="decimal"></label>
+      <label>BPER (€)<input name="bper" inputmode="decimal"></label>
+      <label>Ethniki (€)<input name="ethniki" inputmode="decimal"></label><button>Salva</button></form>`);
   const scelto = q.mesi.includes(ui.mese) ? ui.mese : q.mesi.filter((m) => m <= q.attuale).at(-1);
   if (!scelto) return cima + carta("", `<p class="nota">Lo storico parte da ${nomeMese(q.inizio)}: ancora niente da mostrare.</p>`);
   const [mesi, serie] = C.andamento(q.movimenti);
@@ -193,7 +197,7 @@ function investimenti(q) {
 // --- Impostazioni (⚙): le cose che si fanno di rado -----------------------------
 function impostazioni(q) {
   const rapporto = ui.rapporto ? tabella(["File", "Movimenti", "Conti"], ui.rapporto.map((r) => [h(r.file), r.movimenti, r.conti])) : "";
-  const estratti = `<p class="nota">Il PDF si legge qui sul dispositivo. Nei conti entra solo Revolut, dal primo mese in poi.</p>
+  const estratti = `<p class="nota">Il PDF si legge qui sul dispositivo. Nei conti del mese entra solo Revolut; di BPER si vede il saldo in Storico.</p>
     <label class="bottone">Scegli i PDF<input type="file" accept="application/pdf" multiple data-azione="importa" hidden></label>${rapporto}`;
 
   const campi = ["Stipendio", "Affitto", "Casa", "Macchina", ...q.abbonamenti.map((a) => a.nome), "Mediche", "Altro"];
@@ -351,7 +355,7 @@ const moduli = {
     ui.avviso = "Piano salvato.";
   },
   saldo(v) {
-    const scritti = [["Revolut", v.conto], ["Risparmi", v.risparmi]].filter(([, testo]) => testo?.trim())
+    const scritti = [["Revolut", v.conto], ["BPER", v.bper], ["Ethniki", v.ethniki], ["Risparmi", v.risparmi]].filter(([, testo]) => testo?.trim())
       .map(([posto, testo]) => [posto, centesimi(testo)]);
     if (!scritti.length || scritti.some(([, c]) => c === null)) throw new Error("Scrivi un importo.");
     for (const [posto, quanto] of scritti) scriviValore(posto, quanto);

@@ -5,9 +5,16 @@ export const COLORE = {
   "Mediche": "#ee7fac", "Altro": "#008a17", "Risparmio e investimenti": "#6a4ce2",
   "Da classificare": "#9c9c9c", "Spese extra": "#8d6e63", "Libero": "#d9d9d9",
   // il conto è grigio, i risparmi verdi, gli investimenti tutti in toni di viola
-  "Conto Revolut": "#9c9c9c", "Risparmi": "#00b894", "Investimenti": "#6a4ce2", "Appena investiti": "#d5cbf8",
+  "Conto Revolut": "#257de0", "Risparmi": "#00b894", "Investimenti": "#6a4ce2", "Appena investiti": "#d5cbf8",
   "ETF": "#6a4ce2", "Azioni": "#9d86ee", "Obbligazioni": "#3f2a9e", "Robo-Advisor": "#c3b3f5", "Cripto": "#b0489c",
+  "BPER": "#cbcbcb", "Ethniki": "#cbcbcb",
 };
+
+// i conti che si vedono solo in «Tutti i tuoi soldi», in grigio chiaro col lucchetto
+export const BLOCCATI = ["BPER", "Ethniki"];
+const lucchetto = (x, y) => `<g transform="translate(${x} ${y})" pointer-events="none">
+  <path d="M -4 0 v -4 a 4 4 0 0 1 8 0 v 4" fill="none" stroke="#444" stroke-width="2.4"/>
+  <rect x="-7" y="-1" width="14" height="11" rx="2" fill="#444"/></g>`;
 
 // torta a ciambella: fette = [[nome, centesimi]]; ogni fetta si può toccare
 export function torta(fette, formato) {
@@ -18,6 +25,7 @@ export function torta(fette, formato) {
   if (!totale) return `<svg class="torta" viewBox="-102 -102 204 204" role="img" aria-label="Grafico ancora vuoto">
     <circle r="${(R + r) / 2}" fill="none" stroke="var(--bordo)" stroke-width="${R - r}"/></svg>`;
   let angolo = -Math.PI / 2;
+  const lucchetti = [];                          // si disegnano per ultimi, sopra tutte le fette
   const punto = (raggio, a) => `${(raggio * Math.cos(a)).toFixed(2)} ${(raggio * Math.sin(a)).toFixed(2)}`;
   const spicchi = piene.map(([nome, c]) => {
     // una fetta sola: l'arco si ferma un filo prima, altrimenti sparisce
@@ -25,11 +33,12 @@ export function torta(fette, formato) {
     const [da, a] = [angolo, angolo + ampiezza];
     angolo = a;
     const lungo = ampiezza > Math.PI ? 1 : 0;
+    if (BLOCCATI.includes(nome)) lucchetti.push(lucchetto(...punto((R + r) / 2, (da + a) / 2).split(" ")));
     return `<path d="M ${punto(R, da)} A ${R} ${R} 0 ${lungo} 1 ${punto(R, a)} L ${punto(r, a)}
       A ${r} ${r} 0 ${lungo} 0 ${punto(r, da)} Z" fill="${COLORE[nome]}" stroke="var(--carta)" stroke-width="2"
       data-azione="fetta" data-nome="${nome}"><title>${nome}: ${formato(c)}</title></path>`;
   });
-  return `<svg class="torta" viewBox="-102 -102 204 204" role="img">${spicchi.join("")}</svg>`;
+  return `<svg class="torta" viewBox="-102 -102 204 204" role="img">${spicchi.join("")}${lucchetti.join("")}</svg>`;
 }
 
 // colonne impilate: mesi = etichette, serie = {voce: [centesimi per mese]}
