@@ -1,0 +1,38 @@
+// Il "service worker" tiene una copia del programma sul dispositivo, così l'app
+// si apre anche senza rete (https://developer.mozilla.org/docs/Web/API/Service_Worker_API).
+const COPIA = "finanze-1";
+const PROGRAMMA = ["./", "index.html", "stile.css", "manifest.webmanifest", "icone/icona.svg", "icone/icona-192.png",
+  "js/app.js", "js/calcoli.js", "js/importa.js", "js/archivio.js", "js/grafici.js", "js/revolut.js", "js/config.js"];
+const LIBRERIE = ["https://www.gstatic.com/firebasejs/", "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/"];
+
+self.addEventListener("install", (e) => {
+  self.skipWaiting();
+  e.waitUntil(caches.open(COPIA).then((c) => c.addAll(PROGRAMMA)));
+});
+
+self.addEventListener("activate", (e) => e.waitUntil(clients.claim()));
+
+self.addEventListener("fetch", (e) => {
+  const indirizzo = e.request.url;
+  const nostro = indirizzo.startsWith(self.registration.scope);
+  const libreria = LIBRERIE.some((l) => indirizzo.startsWith(l));
+  if (e.request.method !== "GET" || (!nostro && !libreria)) return;   // i dati li gestisce Firestore
+  e.respondWith((async () => {
+    const copia = await caches.open(COPIA);
+    // le librerie hanno la versione nell'indirizzo: la copia va sempre bene.
+    // Il programma invece si prova prima in rete, per avere gli aggiornamenti.
+    if (libreria) {
+      const pronta = await copia.match(e.request);
+      if (pronta) return pronta;
+    }
+    try {
+      const risposta = await fetch(e.request);
+      if (risposta.ok) copia.put(e.request, risposta.clone());
+      return risposta;
+    } catch (errore) {
+      const pronta = await copia.match(e.request, { ignoreSearch: true });
+      if (pronta) return pronta;
+      throw errore;
+    }
+  })());
+});

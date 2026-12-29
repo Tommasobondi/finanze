@@ -1,0 +1,5 @@
+# mai dati personali in questo repository pubblico
+*.json
+*.csv
+*.pdf
+*.xlsx
