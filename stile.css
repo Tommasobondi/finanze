@@ -33,6 +33,8 @@ button.ingranaggio { background: none; color: var(--tenue); font-size: 1.4rem; p
 .numero { text-align: center; }
 .numero span { display: block; color: var(--tenue); }
 .numero strong { display: block; font-size: 2.6rem; line-height: 1.25; }
+.numero.due { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.numero.due strong { font-size: 2rem; }
 
 details.riga { background: none; border: 0; border-bottom: 1px solid var(--bordo); border-radius: 0; padding: 10px 0; margin: 0; }
 details.riga summary { display: flex; justify-content: space-between; gap: 10px; font-weight: 400; list-style: none; }

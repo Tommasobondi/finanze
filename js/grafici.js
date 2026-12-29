@@ -4,8 +4,9 @@ export const COLORE = {
   "Affitto": "#257de0", "Casa": "#f47230", "Macchina": "#00b894", "Abbonamenti": "#f2a600",
   "Mediche": "#ee7fac", "Altro": "#008a17", "Risparmio e investimenti": "#6a4ce2",
   "Da classificare": "#9c9c9c", "Spese extra": "#8d6e63", "Libero": "#d9d9d9",
-  "Revolut": "#257de0", "BPER": "#f47230", "Risparmi": "#00b894", "Investimenti": "#f2a600",
-  "Cripto": "#ee7fac", "Contanti": "#008a17", "Prepagata BPER": "#6a4ce2",
+  // i soldi fermi sono grigi, i risparmi verdi, gli investimenti tutti in toni di viola
+  "Fermi sul conto": "#9c9c9c", "Risparmi": "#00b894", "Investimenti": "#6a4ce2", "Appena investiti": "#d5cbf8",
+  "ETF": "#6a4ce2", "Azioni": "#9d86ee", "Obbligazioni": "#3f2a9e", "Robo-Advisor": "#c3b3f5", "Cripto": "#b0489c",
 };
 
 // torta a ciambella: fette = [[nome, centesimi]]; ogni fetta si può toccare

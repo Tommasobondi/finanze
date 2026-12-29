@@ -6,9 +6,6 @@ export const RISPARMIO = "Risparmio e investimenti";
 export const VOCI = ["Affitto", "Casa", "Macchina", "Abbonamenti", "Mediche", "Altro", RISPARMIO];
 export const ANNUALE = "Spese extra";                    // si contano sull'anno, non nel mese
 export const VOCI_FISSE = ["Affitto", "Casa", "Macchina", "Abbonamenti"];
-export const CONTI = ["BPER", "Prepagata BPER", "Revolut", "Contanti"];
-export const POSTI = ["Revolut", "BPER", "Risparmi", "Investimenti", "Cripto", "Contanti", "Prepagata BPER"];
-export const TIPI_STRUMENTO = ["ETF", "Azione", "Obbligazione", "Cripto", "Altro"];
 
 // ogni categoria finisce dentro una voce del piano (null = non conta nelle voci)
 export const CATEGORIE = {
@@ -42,9 +39,9 @@ export function categoriaDaRegole(descrizione, regole) {
   return "Da classificare";
 }
 
-// il piano salvato, con lo stipendio letto, la somma degli abbonamenti e la quota risparmio
-export function pianoCompleto(salvato, stipendioLettoCent, abbonamenti) {
-  const piano = { Affitto: 0, Casa: 0, Macchina: 0, Quota: 25, QuotaContanti: 30, Stipendio: stipendioLettoCent, ...salvato };
+// il piano salvato (lo stipendio è una cifra fissa scelta nel piano), con la somma degli abbonamenti e la quota risparmio
+export function pianoCompleto(salvato, abbonamenti) {
+  const piano = { Affitto: 0, Casa: 0, Macchina: 0, Quota: 25, QuotaContanti: 30, Stipendio: 0, ...salvato };
   piano.Abbonamenti = somma(abbonamenti.filter((a) => !a.annuale).map((a) => piano[a.nome] ?? 0));   // solo quelli di ogni mese
   piano[RISPARMIO] = Math.round((piano.Stipendio * piano.Quota) / 100);
   // la regola del risparmio: una parte resta in contanti, il resto si investe
@@ -61,12 +58,24 @@ export function messoDaParte(movimenti, acquisti, mese) {
   return [perCategoria.Risparmio, Math.max(perCategoria.Investimenti, ordini)];
 }
 
-// l'ultimo stipendio visto su BPER: entrate da 500 € in su, sommate per mese
-export function stipendioLetto(movimenti) {
-  const grandi = movimenti.filter((m) => m.conto === "BPER" && m.categoria === "Entrate" && -m.centesimi >= 50000);
-  if (!grandi.length) return [0, null];
-  const mese = mesiOrdinati(grandi).at(-1);
-  return [-somma(grandi.filter((m) => m.data.startsWith(mese)).map((m) => m.centesimi)), mese];
+// è successo dopo quel valore scritto? Un giorno dopo, oppure a mano più tardi nello stesso giorno
+export const dopo = (x, scritto) => x.data > scritto.data ||
+  (x.data === scritto.data && (x.origine ?? "manuale") === "manuale" && x.modificato > scritto.modificato);
+
+// quello messo da parte in tutti i mesi (o solo dopo un valore scritto): [in contanti, investito]
+export function messoInTutto(movimenti, acquisti, scritto = null) {
+  const conta = (x) => !scritto || dopo(x, scritto);
+  const righe = movimenti.filter(conta), ordini = acquisti.filter(conta);
+  const mesi = new Set([...righe, ...ordini].map((x) => x.data.slice(0, 7)));
+  return [...mesi].map((mese) => messoDaParte(righe, ordini, mese))
+    .reduce(([contanti, investiti], [c, i]) => [contanti + c, investiti + i], [0, 0]);
+}
+
+// l'ultimo valore di Risparmi o Investimenti scritto a mano (o letto in un estratto) dal primo mese.
+// "versato" non è un valore: è solo la somma dei versamenti contati nell'estratto
+export function valoreScritto(saldi, posto, inizio) {
+  return saldi.filter((s) => s.conto === posto && s.fonte !== "versato" && s.data >= inizio + "-01")
+    .sort((a, b) => a.data.localeCompare(b.data) || (a.fonte === "manuale") - (b.fonte === "manuale")).at(-1) ?? null;
 }
 
 export function spesoDelMese(movimenti, mese) {
@@ -106,14 +115,6 @@ export function mediaMesiPrima(movimenti, mese, quanti = 3) {
     somme["Da classificare"] += perCategoria["Da classificare"];
   }
   return [Object.fromEntries(Object.entries(somme).map(([v, s]) => [v, Math.round(s / mesi.length)])), mesi];
-}
-
-// quanto spostare su Revolut: tutto il piano, tranne gli abbonamenti che escono da BPER
-export function divisioneConti(piano, abbonamenti) {
-  const daBper = somma(abbonamenti.filter((a) => a.conto === "BPER" && !a.annuale).map((a) => piano[a.nome] ?? 0));
-  const assegnato = somma(VOCI.map((v) => piano[v] ?? 0));
-  const suRevolut = assegnato - daBper;
-  return { suRevolut, suBper: (piano.Stipendio ?? 0) - suRevolut, nonAssegnato: (piano.Stipendio ?? 0) - assegnato };
 }
 
 // lo stipendio diviso in fette: quello che è impegnato o già speso, e quello che resta libero.
@@ -190,46 +191,4 @@ export function descrizioniFrequenti(movimenti, quante = 15) {
 export function fondoEmergenza(spesaMedia, volte, gia, alMese) {
   const obiettivo = spesaMedia * volte, manca = Math.max(obiettivo - gia, 0);
   return [obiettivo, manca, alMese > 0 ? Math.ceil(manca / alMese) : null];
-}
-
-// il saldo che vale per ogni posto; un valore "versato" conta meno di qualsiasi saldo vero
-export function saldiPiuRecenti(righe) {
-  const peso = (r) => `${r.fonte !== "versato" ? 1 : 0}|${r.data}|${r.fonte === "manuale" ? 1 : 0}`;
-  const scelti = {};
-  for (const r of righe) if (!scelti[r.conto] || peso(r) >= peso(scelti[r.conto])) scelti[r.conto] = r;
-  return scelti;
-}
-
-export function fettePatrimonio(saldi, valoreRegistro = 0, quandoRegistro = 0) {
-  return POSTI.map((posto) => {
-    const saldo = saldi[posto];
-    let centesimi = saldo ? saldo.centesimi : 0;
-    if (posto === "Investimenti" && valoreRegistro && (!saldo || saldo.fonte !== "manuale" || quandoRegistro > saldo.modificato)) centesimi = valoreRegistro;
-    return [posto, Math.max(centesimi, 0)];
-  });
-}
-
-// per ogni strumento: quanto hai messo, quanto vale e la differenza
-export function riepilogoInvestimenti(acquisti, valori) {
-  const ultimoValore = {};
-  for (const v of [...valori].sort((a, b) => a.data.localeCompare(b.data) || a.modificato - b.modificato)) ultimoValore[v.strumento] = v.centesimi;
-  const righe = new Map();
-  for (const a of acquisti) {
-    const r = righe.get(a.strumento) ?? { strumento: a.strumento, tipo: a.tipo, messo: 0, costi: 0 };
-    r.messo += a.centesimi + a.costi;
-    r.costi += a.costi;
-    righe.set(a.strumento, r);
-  }
-  return [...righe.values()].map((r) => {
-    const valore = ultimoValore[r.strumento] ?? null;
-    return { ...r, valore, differenza: valore === null ? null : valore - r.messo };
-  });
-}
-
-// valore finale mettendo la stessa cifra ogni mese: i rendimenti sono IPOTESI
-export function scenarioAccumulo(alMese, anni, rendimentoAnnuo, costoAnnuo = 0) {
-  const mensile = (1 + (rendimentoAnnuo - costoAnnuo) / 100) ** (1 / 12) - 1;
-  let valore = 0;
-  for (let i = 0; i < anni * 12; i++) valore = (valore + alMese) * (1 + mensile);
-  return Math.round(valore);
 }
