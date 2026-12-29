@@ -53,17 +53,17 @@ function quadro() {
     const scritto = C.valoreScritto(dati.saldi, posto, inizio);
     return { scritto, messo: messo[i], adesso: scritto ? scritto.centesimi + C.messoInTutto(movimenti, acquisti, scritto)[i] : messo[i] };
   });
-  // i soldi fermi sul conto Revolut: l'ultimo saldo scritto (o letto) meno quello che è uscito dopo.
+  // i soldi sul conto Revolut: l'ultimo saldo scritto (o letto) meno quello che è uscito dopo.
   // I passaggi tra conto e Pocket non contano: il saldo li comprende tutti e due
   const saldo = C.valoreScritto(dati.saldi, "Revolut", inizio);
-  let fermi = 0;
+  let sulConto = 0;
   if (saldo) {
     const usciti = movimenti.filter((m) => m.conto === "Revolut" && C.dopo(m, saldo) && !/POCKET|ACCREDITA EUR/i.test(m.descrizione));
     // quello segnato in "Ho investito" che i movimenti ancora non mostrano
     const aMano = C.messoInTutto(movimenti, acquisti, saldo)[1] - C.messoInTutto(movimenti, [], saldo)[1];
-    fermi = Math.max(saldo.centesimi - somma(usciti.map((m) => m.centesimi)) - aMano, 0);
+    sulConto = Math.max(saldo.centesimi - somma(usciti.map((m) => m.centesimi)) - aMano, 0);
   }
-  return { oggi, abbonamenti, inizio, attuale, mesi, piano, contanti, investiti, fermi, movimenti, acquisti };
+  return { oggi, abbonamenti, inizio, attuale, mesi, piano, contanti, investiti, sulConto, movimenti, acquisti };
 }
 
 // la data da proporre quando scrivi qualcosa: oggi, ma mai prima del primo mese contato
@@ -125,8 +125,10 @@ function meseInCorso(q) {
 
 // --- Storico: i mesi passati ----------------------------------------------------
 function storico(q) {
-  const fette = [["Fermi sul conto", q.fermi], ["Risparmi", q.contanti.adesso], ["Investimenti", q.investiti.adesso]];
-  const cima = carta(`Tutti i tuoi soldi: ${euro(somma(fette.map(([, c]) => Math.max(c, 0))))}`, grafico(fette, false));
+  const fette = [["Conto Revolut", q.sulConto], ["Risparmi", q.contanti.adesso], ["Investimenti", q.investiti.adesso]];
+  const cima = carta(`Tutti i tuoi soldi: ${euro(somma(fette.map(([, c]) => Math.max(c, 0))))}`, grafico(fette, false)) +
+    riquadro("conto", "Aggiorna il saldo di Revolut", `<form data-modulo="saldo" class="campi">
+      <label>Sul conto adesso (€)<input name="conto" inputmode="decimal" required></label><button>Salva</button></form>`);
   const scelto = q.mesi.includes(ui.mese) ? ui.mese : q.mesi.filter((m) => m <= q.attuale).at(-1);
   if (!scelto) return cima + carta("", `<p class="nota">Lo storico parte da ${nomeMese(q.inizio)}: ancora niente da mostrare.</p>`);
   const [mesi, serie] = C.andamento(q.movimenti);
@@ -157,17 +159,16 @@ function risparmi(q) {
   if (spesaMedia) obiettivi += barra("Fondo di emergenza", q.contanti.adesso, C.fondoEmergenza(spesaMedia, 6, 0, 0)[0], COLORE.Risparmi) +
     `<p class="nota">6 mesi di spese, il massimo indicato dalla <a href="${CONSOB}" target="_blank" rel="noopener">guida Consob</a>. La tua media: ${euro(spesaMedia)} al mese.</p>`;
   else obiettivi += `<p class="nota">Il fondo di emergenza si calcola dopo il primo mese intero di spese.</p>`;
-  // la torta: soldi fermi, risparmi, e gli investimenti divisi per tipo (quando hai scritto quanto valgono)
+  // la torta: solo quello che hai messo via, cioè i risparmi e gli investimenti divisi per tipo
   const scritto = q.investiti.scritto;
-  const fette = [["Fermi sul conto", q.fermi], ["Risparmi", q.contanti.adesso],
+  const fette = [["Risparmi", q.contanti.adesso],
     ...(scritto?.parti ? [...TIPI.map((tipo) => [tipo, scritto.parti[tipo] ?? 0]), ["Appena investiti", q.investiti.adesso - scritto.centesimi]]
       : [["Investimenti", q.investiti.adesso]])];
   return numero("Risparmi totali", q.contanti.adesso + q.investiti.adesso, "risparmi e investimenti") +
-    carta("Dove sono i tuoi soldi", grafico(fette, false)) +
+    carta("Quello che hai messo via", grafico(fette, false)) +
     carta("Obiettivi", obiettivi) +
-    riquadro("saldo", "Aggiorna i saldi", `<form data-modulo="saldo" class="campi">
-      <label>Fermi sul conto Revolut (€)<input name="conto" inputmode="decimal"></label>
-      <label>Nei risparmi (€)<input name="risparmi" inputmode="decimal"></label><button>Salva</button></form>`);
+    riquadro("saldo", "Correggi i risparmi", `<form data-modulo="saldo" class="campi">
+      <label>Nei risparmi adesso (€)<input name="risparmi" inputmode="decimal" required></label><button>Salva</button></form>`);
 }
 
 // --- Investimenti: quanto hai messo e quanto vale adesso -----------------------
@@ -350,7 +351,7 @@ const moduli = {
     ui.avviso = "Piano salvato.";
   },
   saldo(v) {
-    const scritti = [["Revolut", v.conto], ["Risparmi", v.risparmi]].filter(([, testo]) => testo.trim())
+    const scritti = [["Revolut", v.conto], ["Risparmi", v.risparmi]].filter(([, testo]) => testo?.trim())
       .map(([posto, testo]) => [posto, centesimi(testo)]);
     if (!scritti.length || scritti.some(([, c]) => c === null)) throw new Error("Scrivi un importo.");
     for (const [posto, quanto] of scritti) scriviValore(posto, quanto);
